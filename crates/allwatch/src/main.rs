@@ -31,7 +31,7 @@ fn main() -> Result<()> {
     match &cli.command {
         None => run_tui(&cfg_path),
         Some(Commands::Config { action }) => run_config(action, &cfg_path),
-        Some(Commands::Init) => run_init(&cfg_path),
+        Some(Commands::Init { exclude }) => run_init(&cfg_path, exclude),
         Some(Commands::Daemon { .. }) => unreachable!("handled above"),
         Some(Commands::Add { path, label, no_gitignore_respect }) => {
             run_add(&cfg_path, path, label, *no_gitignore_respect)
@@ -104,7 +104,9 @@ fn prompt(question: &str) -> Result<String> {
     Ok(line.trim().to_string())
 }
 
-fn run_init(cfg_path: &Path) -> Result<()> {
+fn run_init(cfg_path: &Path, cli_exclude: &[String]) -> Result<()> {
+    use std::io::IsTerminal;
+
     let default_root = paths::home_dir().unwrap_or_else(|| PathBuf::from("."));
     let answer = prompt(&format!(
         "Root directory to scan for git repos [{}]: ",
@@ -117,23 +119,57 @@ fn run_init(cfg_path: &Path) -> Result<()> {
     };
     let canon = dunce::canonicalize(&root).unwrap_or(root);
 
-    let repos = discover::find_git_repos(&canon, 6, &[])?;
-    println!("found {} git repo(s) under {}", repos.len(), canon.display());
-    for r in repos.iter().take(10) {
-        println!("  {}", r.display());
-    }
-    if repos.len() > 10 {
-        println!("  … and {} more", repos.len() - 10);
-    }
+    // Honor the config's discovery settings so init matches the daemon's scan,
+    // plus any `--exclude` globs the user passed on the command line.
+    let cfg = config::load(cfg_path)?;
+    let max_depth = cfg.discover.max_depth;
+    let mut scan_except = cfg.discover.except.clone();
+    scan_except.extend(cli_exclude.iter().cloned());
 
-    if matches!(prompt("Watch these repos? [Y/n]: ")?.as_str(), "n" | "N" | "no") {
-        println!("aborted");
-        return Ok(());
+    // Folders to write into `[discover].except`. The `--exclude` args always
+    // apply; the interactive flow may add repos the user toggled off.
+    let mut to_exclude: Vec<String> = cli_exclude.to_vec();
+
+    let interactive = std::io::stdout().is_terminal() && std::io::stdin().is_terminal();
+    if interactive {
+        let theme_path = cfg.ui.theme_path.as_ref().map(|p| paths::expand(p));
+        let theme = tui::theme::Theme::load(&cfg.ui.theme, theme_path.as_deref());
+        match tui::init_screen::run(&canon, max_depth, &scan_except, &theme)? {
+            tui::init_screen::InitOutcome::Cancelled => {
+                println!("aborted");
+                return Ok(());
+            }
+            tui::init_screen::InitOutcome::Confirmed { repos, ignored } => {
+                println!(
+                    "watching {} repo(s) under {} ({} ignored)",
+                    repos.len() - ignored.len(),
+                    canon.display(),
+                    ignored.len()
+                );
+                to_exclude.extend(ignored.iter().map(|p| p.to_string_lossy().into_owned()));
+            }
+        }
+    } else {
+        // Non-interactive (piped/scripted): no TUI, just list and confirm.
+        let repos = discover::find_git_repos(&canon, max_depth, &scan_except)?;
+        println!("found {} git repo(s) under {}", repos.len(), canon.display());
+        for r in repos.iter().take(10) {
+            println!("  {}", r.display());
+        }
+        if repos.len() > 10 {
+            println!("  … and {} more", repos.len() - 10);
+        }
+        if matches!(prompt("Watch these repos? [Y/n]: ")?.as_str(), "n" | "N" | "no") {
+            println!("aborted");
+            return Ok(());
+        }
     }
 
     let mut doc = config::load_doc(cfg_path)?;
-    let root_str = canon.to_string_lossy().into_owned();
-    config::doc_add_to_array(&mut doc, "discover", "roots", &root_str);
+    config::doc_add_to_array(&mut doc, "discover", "roots", &canon.to_string_lossy());
+    for ex in &to_exclude {
+        config::doc_add_to_array(&mut doc, "discover", "except", ex);
+    }
     config::save_doc(cfg_path, &doc)?;
     println!("updated {}", cfg_path.display());
     println!("Start watching with `allwatch daemon` (or `allwatch install --now` for autostart).");

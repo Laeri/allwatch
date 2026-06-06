@@ -29,7 +29,12 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// First-run wizard: choose a root (default $HOME) and discover git repos.
-    Init,
+    Init {
+        /// Folder(s)/glob(s) to exclude from watching. Also applied
+        /// non-interactively when stdout is not a terminal.
+        #[arg(long)]
+        exclude: Vec<String>,
+    },
 
     /// Run the background watcher daemon.
     Daemon {

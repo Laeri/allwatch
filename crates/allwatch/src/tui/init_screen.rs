@@ -97,7 +97,7 @@ fn scan_phase(
                 // the final count is always conveyed by `Done`.
                 let now = Instant::now();
                 let due = last_emit
-                    .map_or(true, |t| now.duration_since(t) >= Duration::from_millis(60));
+                    .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(60));
                 if due {
                     last_emit = Some(now);
                     let _ = scan_tx.send(ScanMsg::Progress {
