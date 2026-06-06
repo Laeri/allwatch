@@ -30,6 +30,7 @@ dependencies = [
  "dunce",
  "ratatui",
  "serde",
+ "serde_json",
  "tempfile",
  "time",
  "toml",

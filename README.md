@@ -56,12 +56,45 @@ allwatch
 | `allwatch track <file>…` / `untrack <file>…` | Re-include / drop gitignored files |
 | `allwatch status` | Daemon liveness + store statistics |
 | `allwatch gc [--now]` | Run retention + size-cap GC |
+| `allwatch sources` | List watched sources (id, label, path) |
+| `allwatch files <source>` | List files in a source (by id, path, or label) |
+| `allwatch revisions <file>` (alias `log`) | List a file's revisions (by file id or path) |
+| `allwatch diff <file> [--rev A] [--rev B]` | Diff two revisions, or a revision vs the working file |
+| `allwatch cat <file> --revision <id>` | Print a past revision's content to stdout |
+| `allwatch show <changeset>` | Show a change set and the files it touched |
 | `allwatch restore <file> --revision <id> [--yes]` | Restore a revision to disk |
 | `allwatch label <name>` | Pin the current state of all tracked files (survives GC) |
 | `allwatch labels [--all]` | List labels (or all change sets with `--all`) |
 | `allwatch revert --changeset <id> [--yes]` | Roll the working tree back to a change set (undoable) |
 | `allwatch install [--now]` / `uninstall` | OS autostart |
 | `allwatch config path\|show\|edit\|init` | Config helpers |
+| `allwatch agent-setup` | Install the agent skill (Claude Code skill + portable doc) |
+
+Every command also accepts a global `--json` flag for machine-readable,
+jq-friendly output — so the full browse/inspect surface (sources, files,
+revisions, diffs, change sets) is usable non-interactively without the TUI.
+
+## Scripting / agents
+
+The read commands are designed to be composed in scripts and by AI agents:
+
+```sh
+# Find a file, pick a revision, recover its old content — without the TUI.
+allwatch files ~/Projects/app --json | jq -r '.[] | select(.rel_path|test("config")) | .id'
+allwatch revisions <file-id> --json | jq -r '.[] | "\(.id) \(.event_kind)"'
+allwatch diff <file-id> --rev <rev-id>                 # ANSI to a tty, plain when piped
+allwatch cat <file-id> --revision <rev-id> > recovered # raw bytes
+```
+
+`diff --json` defaults to `--diff-format text` (`{ "tool", "caption", "text" }`);
+pass `--diff-format structured` for the full styled diff document. `restore` and
+`revert` require `--yes` in `--json` mode (no prompt is available).
+
+`allwatch agent-setup` installs a [Claude Code](https://claude.com/claude-code)
+skill at `~/.claude/skills/allwatch/SKILL.md` and a portable, tool-agnostic
+`ALLWATCH_AGENTS.md` (use `--claude-only` / `--generic-only` / `--print` to
+control what is written) so an agent can discover and use this surface to recover
+lost or older file versions. Also available as `just agent-setup`.
 
 ## Configuration
 

@@ -1,5 +1,8 @@
+mod agent_setup;
 mod cli;
+mod diff_text;
 mod install;
+mod output;
 mod tui;
 
 use std::path::{Path, PathBuf};
@@ -9,11 +12,13 @@ use clap::Parser;
 
 use allwatch_core::client::Client;
 use allwatch_core::diff::DiffEngine;
+use allwatch_core::store::files::FileRow;
+use allwatch_core::store::sources::SourceRow;
 use allwatch_core::util::size::format_bytes;
 use allwatch_core::{config, discover, paths, store, util};
 use allwatch_daemon as daemon;
 
-use cli::{Cli, Commands, ConfigAction};
+use cli::{Cli, Commands, ConfigAction, DiffFormat};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -28,29 +33,54 @@ fn main() -> Result<()> {
     }
 
     util::logging::init_cli(cli.log);
+    let json = cli.json;
     match &cli.command {
         None => run_tui(&cfg_path),
         Some(Commands::Config { action }) => run_config(action, &cfg_path),
         Some(Commands::Init { exclude }) => run_init(&cfg_path, exclude),
         Some(Commands::Daemon { .. }) => unreachable!("handled above"),
-        Some(Commands::Add { path, label, no_gitignore_respect }) => {
-            run_add(&cfg_path, path, label, *no_gitignore_respect)
-        }
-        Some(Commands::Discover { root, add, except, dry_run }) => {
-            run_discover(&cfg_path, root, *add, except, *dry_run)
-        }
+        Some(Commands::Add {
+            path,
+            label,
+            no_gitignore_respect,
+        }) => run_add(&cfg_path, path, label, *no_gitignore_respect),
+        Some(Commands::Discover {
+            root,
+            add,
+            except,
+            dry_run,
+        }) => run_discover(&cfg_path, root, *add, except, *dry_run),
         Some(Commands::Track { files }) => run_track(&cfg_path, files, true),
         Some(Commands::Untrack { files }) => run_track(&cfg_path, files, false),
         Some(Commands::Install { now, .. }) => install::install(*now),
         Some(Commands::Uninstall) => install::uninstall(),
-        Some(Commands::Status) => run_status(&cfg_path),
+        Some(Commands::Status) => run_status(&cfg_path, json),
         Some(Commands::Gc { .. }) => run_gc(&cfg_path),
-        Some(Commands::Restore { file, revision, yes }) => {
-            run_restore(&cfg_path, file, *revision, *yes)
-        }
-        Some(Commands::Label { name }) => run_label(&cfg_path, name),
-        Some(Commands::Labels { all }) => run_labels(&cfg_path, *all),
-        Some(Commands::Revert { changeset, yes }) => run_revert(&cfg_path, *changeset, *yes),
+        Some(Commands::Restore {
+            file,
+            revision,
+            yes,
+        }) => run_restore(&cfg_path, file, *revision, *yes, json),
+        Some(Commands::Label { name }) => run_label(&cfg_path, name, json),
+        Some(Commands::Labels { all }) => run_labels(&cfg_path, *all, json),
+        Some(Commands::Revert { changeset, yes }) => run_revert(&cfg_path, *changeset, *yes, json),
+        Some(Commands::Sources) => run_sources(&cfg_path, json),
+        Some(Commands::Files { source }) => run_files(&cfg_path, source, json),
+        Some(Commands::Revisions { file }) => run_revisions(&cfg_path, file, json),
+        Some(Commands::Diff {
+            file,
+            rev,
+            working,
+            diff_format,
+        }) => run_diff(&cfg_path, file, rev, *working, *diff_format, json),
+        Some(Commands::Cat { file, revision }) => run_cat(&cfg_path, file, *revision),
+        Some(Commands::Show { changeset }) => run_show(&cfg_path, *changeset, json),
+        Some(Commands::AgentSetup {
+            claude_only,
+            generic_only,
+            dir,
+            print,
+        }) => agent_setup::run(*claude_only, *generic_only, dir.as_deref(), *print),
     }
 }
 
@@ -152,14 +182,21 @@ fn run_init(cfg_path: &Path, cli_exclude: &[String]) -> Result<()> {
     } else {
         // Non-interactive (piped/scripted): no TUI, just list and confirm.
         let repos = discover::find_git_repos(&canon, max_depth, &scan_except)?;
-        println!("found {} git repo(s) under {}", repos.len(), canon.display());
+        println!(
+            "found {} git repo(s) under {}",
+            repos.len(),
+            canon.display()
+        );
         for r in repos.iter().take(10) {
             println!("  {}", r.display());
         }
         if repos.len() > 10 {
             println!("  … and {} more", repos.len() - 10);
         }
-        if matches!(prompt("Watch these repos? [Y/n]: ")?.as_str(), "n" | "N" | "no") {
+        if matches!(
+            prompt("Watch these repos? [Y/n]: ")?.as_str(),
+            "n" | "N" | "no"
+        ) {
             println!("aborted");
             return Ok(());
         }
@@ -189,7 +226,11 @@ fn run_add(
     }
     let mut doc = config::load_doc(cfg_path)?;
     let p = canon.to_string_lossy().into_owned();
-    let respect = if no_gitignore_respect { Some(false) } else { None };
+    let respect = if no_gitignore_respect {
+        Some(false)
+    } else {
+        None
+    };
     if !config::doc_add_watch(&mut doc, &p, label.as_deref(), respect) {
         println!("{p} is already watched");
         return Ok(());
@@ -213,7 +254,11 @@ fn run_discover(
     let mut excepts = cfg.discover.except.clone();
     excepts.extend(except.iter().cloned());
     let repos = discover::find_git_repos(&canon, cfg.discover.max_depth, &excepts)?;
-    println!("found {} git repo(s) under {}:", repos.len(), canon.display());
+    println!(
+        "found {} git repo(s) under {}:",
+        repos.len(),
+        canon.display()
+    );
     for r in &repos {
         println!("  {}", r.display());
     }
@@ -272,26 +317,49 @@ fn open_client(cfg: &config::Config, db: &Path) -> Result<Client> {
     Client::open_readonly(db.to_path_buf(), engine, diff_max_bytes)
 }
 
-fn run_status(cfg_path: &Path) -> Result<()> {
+fn run_status(cfg_path: &Path, json: bool) -> Result<()> {
     let cfg = config::load(cfg_path)?;
     let db = config::db_path(&cfg)?;
 
     let pid = std::fs::read_to_string(paths::pid_path()?)
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok());
+    let running = matches!(pid, Some(p) if pid_alive(p));
     let daemon_state = match pid {
-        Some(p) if pid_alive(p) => format!("running (pid {p})"),
+        Some(p) if running => format!("running (pid {p})"),
         Some(p) => format!("not running (stale pidfile, pid {p})"),
         None => "not running".to_string(),
     };
-    println!("daemon: {daemon_state}");
 
-    if !db.exists() {
+    let stats = if db.exists() {
+        Some(open_client(&cfg, &db)?.stats()?)
+    } else {
+        None
+    };
+
+    if json {
+        let store = stats.as_ref().map(|s| {
+            serde_json::json!({
+                "db_path": db.display().to_string(),
+                "size_bytes": s.db_size_bytes,
+                "active_sources": s.active_sources,
+                "files": s.files,
+                "revisions": s.revisions,
+                "last_change_at": s.last_change_at,
+            })
+        });
+        let value = serde_json::json!({
+            "daemon": { "running": running, "pid": pid },
+            "store": store,
+        });
+        return output::emit(true, &value, || {});
+    }
+
+    println!("daemon: {daemon_state}");
+    let Some(s) = stats else {
         println!("store:  none yet at {}", db.display());
         return Ok(());
-    }
-    let s = open_client(&cfg, &db)?.stats()?;
-
+    };
     println!("store:  {}", db.display());
     println!("  size:      {}", format_bytes(s.db_size_bytes));
     println!("  sources:   {} active", s.active_sources);
@@ -325,7 +393,7 @@ fn run_gc(cfg_path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn run_restore(cfg_path: &Path, file: &Path, revision: i64, yes: bool) -> Result<()> {
+fn run_restore(cfg_path: &Path, file: &Path, revision: i64, yes: bool, json: bool) -> Result<()> {
     let cfg = config::load(cfg_path)?;
     let db = config::db_path(&cfg)?;
     if !db.exists() {
@@ -336,9 +404,13 @@ fn run_restore(cfg_path: &Path, file: &Path, revision: i64, yes: bool) -> Result
     // is restored to its own recorded path; this guards against a mismatched id).
     let expanded = paths::expand(&file.to_string_lossy());
     let expected = dunce::canonicalize(&expanded).unwrap_or(expanded);
-    if !yes {
+    // In JSON mode there is no terminal to confirm against, so require --yes.
+    if !yes && !json {
         use std::io::Write;
-        print!("Restore {} to revision {revision}? [y/N] ", expected.display());
+        print!(
+            "Restore {} to revision {revision}? [y/N] ",
+            expected.display()
+        );
         std::io::stdout().flush().ok();
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
@@ -346,12 +418,19 @@ fn run_restore(cfg_path: &Path, file: &Path, revision: i64, yes: bool) -> Result
             println!("aborted");
             return Ok(());
         }
+    } else if !yes && json {
+        anyhow::bail!("refusing to restore without --yes in --json mode");
     }
     let target = open_client(&cfg, &db)?
         .restore_revision(revision, Some(&expected))
         .map_err(Client::busy_context)?;
-    println!("restored {} from revision {revision}", target.display());
-    Ok(())
+    let value = serde_json::json!({
+        "restored": target.display().to_string(),
+        "revision": revision,
+    });
+    output::emit(json, &value, || {
+        println!("restored {} from revision {revision}", target.display());
+    })
 }
 
 /// Human-readable "time ago" for a unix timestamp delta.
@@ -367,7 +446,7 @@ fn ago(secs: i64) -> String {
     }
 }
 
-fn run_label(cfg_path: &Path, name: &str) -> Result<()> {
+fn run_label(cfg_path: &Path, name: &str, json: bool) -> Result<()> {
     let cfg = config::load(cfg_path)?;
     let db = config::db_path(&cfg)?;
     if !db.exists() {
@@ -377,38 +456,44 @@ fn run_label(cfg_path: &Path, name: &str) -> Result<()> {
     let id = open_client(&cfg, &db)?
         .create_label(name)
         .map_err(Client::busy_context)?;
-    println!("labeled current state as {name:?} (change set {id})");
-    Ok(())
+    let value = serde_json::json!({ "label": name, "change_set": id });
+    output::emit(json, &value, || {
+        println!("labeled current state as {name:?} (change set {id})");
+    })
 }
 
-fn run_labels(cfg_path: &Path, all: bool) -> Result<()> {
+fn run_labels(cfg_path: &Path, all: bool, json: bool) -> Result<()> {
     let cfg = config::load(cfg_path)?;
     let db = config::db_path(&cfg)?;
     if !db.exists() {
+        if json {
+            return output::emit(true, &Vec::<()>::new(), || {});
+        }
         println!("no store at {}", db.display());
         return Ok(());
     }
     let limit = if all { 200 } else { 100 };
     let list = open_client(&cfg, &db)?.list_changesets(!all, limit)?;
-    if list.is_empty() {
-        println!("no {} yet", if all { "change sets" } else { "labels" });
-        return Ok(());
-    }
-    let now = util::now_unix();
-    for cs in list {
-        let pin = if cs.pinned { "📌" } else { "  " };
-        println!(
-            "{pin} {:>6}  {:<24}  {:>4} file(s)  {}",
-            cs.id,
-            cs.display_label(),
-            cs.file_count,
-            ago(now - cs.captured_at),
-        );
-    }
-    Ok(())
+    output::emit(json, &list, || {
+        if list.is_empty() {
+            println!("no {} yet", if all { "change sets" } else { "labels" });
+            return;
+        }
+        let now = util::now_unix();
+        for cs in &list {
+            let pin = if cs.pinned { "📌" } else { "  " };
+            println!(
+                "{pin} {:>6}  {:<24}  {:>4} file(s)  {}",
+                cs.id,
+                cs.display_label(),
+                cs.file_count,
+                ago(now - cs.captured_at),
+            );
+        }
+    })
 }
 
-fn run_revert(cfg_path: &Path, changeset: i64, yes: bool) -> Result<()> {
+fn run_revert(cfg_path: &Path, changeset: i64, yes: bool, json: bool) -> Result<()> {
     let cfg = config::load(cfg_path)?;
     let db = config::db_path(&cfg)?;
     if !db.exists() {
@@ -416,7 +501,7 @@ fn run_revert(cfg_path: &Path, changeset: i64, yes: bool) -> Result<()> {
         return Ok(());
     }
     let client = open_client(&cfg, &db)?;
-    {
+    if !json {
         let (cs, members) = client
             .changeset_detail(changeset)?
             .ok_or_else(|| anyhow::anyhow!("change set {changeset} not found"))?;
@@ -433,7 +518,8 @@ fn run_revert(cfg_path: &Path, changeset: i64, yes: bool) -> Result<()> {
             println!("  … and {} more", members.len() - 20);
         }
     }
-    if !yes {
+    // In JSON mode there is no terminal to confirm against, so require --yes.
+    if !yes && !json {
         let ans = prompt(&format!(
             "Roll the working tree back to change set {changeset}? [y/N] "
         ))?;
@@ -441,21 +527,234 @@ fn run_revert(cfg_path: &Path, changeset: i64, yes: bool) -> Result<()> {
             println!("aborted");
             return Ok(());
         }
+    } else if !yes && json {
+        anyhow::bail!("refusing to revert without --yes in --json mode");
     }
-    let report = client.revert_changeset(changeset).map_err(Client::busy_context)?;
-    println!(
-        "rolled back: {} restored, {} removed, {} skipped",
-        report.restored.len(),
-        report.deleted.len(),
-        report.skipped.len()
-    );
-    for (p, why) in &report.skipped {
-        println!("  skipped {}: {why}", p.display());
+    let report = client
+        .revert_changeset(changeset)
+        .map_err(Client::busy_context)?;
+    output::emit(json, &report, || {
+        println!(
+            "rolled back: {} restored, {} removed, {} skipped",
+            report.restored.len(),
+            report.deleted.len(),
+            report.skipped.len()
+        );
+        for (p, why) in &report.skipped {
+            println!("  skipped {}: {why}", p.display());
+        }
+        println!(
+            "undo with: allwatch revert --changeset {}",
+            report.undo_change_set_id
+        );
+    })
+}
+
+// --- non-interactive browse commands ---------------------------------------
+
+/// Load config, ensure the store exists, and open a read-only client.
+fn open_store_client(cfg_path: &Path) -> Result<Client> {
+    let cfg = config::load(cfg_path)?;
+    let db = config::db_path(&cfg)?;
+    if !db.exists() {
+        anyhow::bail!("no store at {} — start the daemon first", db.display());
     }
-    println!(
-        "undo with: allwatch revert --changeset {}",
-        report.undo_change_set_id
-    );
+    open_client(&cfg, &db)
+}
+
+/// Resolve a source argument: a numeric id, a watched path, or a label.
+fn resolve_source(client: &Client, arg: &str) -> Result<SourceRow> {
+    let sources = client.sources()?;
+    if let Ok(id) = arg.parse::<i64>() {
+        if let Some(s) = sources.iter().find(|s| s.id == id) {
+            return Ok(s.clone());
+        }
+    }
+    let expanded = paths::expand(arg);
+    let canon = dunce::canonicalize(&expanded).unwrap_or(expanded);
+    let canon = canon.to_string_lossy();
+    sources
+        .into_iter()
+        .find(|s| s.path == canon || s.label == arg)
+        .ok_or_else(|| anyhow::anyhow!("no source matching {arg:?} (try `allwatch sources`)"))
+}
+
+/// Resolve a file argument: a numeric file id or a working-file path.
+fn resolve_file(client: &Client, arg: &str) -> Result<FileRow> {
+    if let Ok(id) = arg.parse::<i64>() {
+        if let Some(f) = client.file(id)? {
+            return Ok(f);
+        }
+        anyhow::bail!("no file with id {id}");
+    }
+    let expanded = paths::expand(arg);
+    let canon = dunce::canonicalize(&expanded).unwrap_or(expanded);
+    client
+        .file_by_path(&canon.to_string_lossy())?
+        .ok_or_else(|| anyhow::anyhow!("no tracked file at {}", canon.display()))
+}
+
+fn run_sources(cfg_path: &Path, json: bool) -> Result<()> {
+    let client = open_store_client(cfg_path)?;
+    let sources = client.sources()?;
+    output::emit(json, &sources, || {
+        if sources.is_empty() {
+            println!("no sources yet");
+            return;
+        }
+        for s in &sources {
+            let git = if s.is_git_repo { "git" } else { "dir" };
+            println!("{:>4}  {:<24}  {:<4}  {}", s.id, s.label, git, s.path);
+        }
+    })
+}
+
+fn run_files(cfg_path: &Path, source: &str, json: bool) -> Result<()> {
+    let client = open_store_client(cfg_path)?;
+    let src = resolve_source(&client, source)?;
+    let files = client.files(src.id)?;
+    output::emit(json, &files, || {
+        if files.is_empty() {
+            println!("no files in {}", src.label);
+            return;
+        }
+        for f in &files {
+            let mark = if f.deleted { "D" } else { " " };
+            println!("{:>6} {} {}", f.id, mark, f.rel_path);
+        }
+    })
+}
+
+fn run_revisions(cfg_path: &Path, file: &str, json: bool) -> Result<()> {
+    let client = open_store_client(cfg_path)?;
+    let f = resolve_file(&client, file)?;
+    let revs = client.revisions(f.id)?;
+    let now = util::now_unix();
+    output::emit(json, &revs, || {
+        if revs.is_empty() {
+            println!("no revisions for {}", f.rel_path);
+            return;
+        }
+        for r in &revs {
+            println!(
+                "{:>8}  {:<7}  {:>10}  {}",
+                r.id,
+                r.event_kind,
+                format_bytes(r.size_orig.max(0) as u64),
+                ago(now - r.captured_at),
+            );
+        }
+    })
+}
+
+fn run_diff(
+    cfg_path: &Path,
+    file: &str,
+    rev: &[i64],
+    working: bool,
+    diff_format: DiffFormat,
+    json: bool,
+) -> Result<()> {
+    use std::io::IsTerminal;
+
+    if rev.len() > 2 {
+        anyhow::bail!("pass --rev at most twice (got {})", rev.len());
+    }
+    if rev.len() == 2 && working {
+        anyhow::bail!("--working cannot be combined with two --rev values");
+    }
+    let client = open_store_client(cfg_path)?;
+    let f = resolve_file(&client, file)?;
+
+    // Content of a revision, or empty bytes for a deletion marker.
+    let content =
+        |id: i64| -> Result<Vec<u8>> { Ok(client.revision_content(id)?.unwrap_or_default()) };
+
+    let (a, b, caption) = if rev.len() == 2 {
+        (
+            content(rev[0])?,
+            content(rev[1])?,
+            format!("revision {} → {}", rev[0], rev[1]),
+        )
+    } else {
+        // One or zero revisions: diff against the current working file.
+        let rev_a = match rev.first() {
+            Some(&id) => id,
+            None => client
+                .revisions(f.id)?
+                .first()
+                .map(|r| r.id)
+                .ok_or_else(|| anyhow::anyhow!("no revisions for {}", f.rel_path))?,
+        };
+        let working_bytes = std::fs::read(&f.abs_path).unwrap_or_default();
+        (
+            content(rev_a)?,
+            working_bytes,
+            format!("revision {rev_a} → working file"),
+        )
+    };
+
+    let ext = Path::new(&f.rel_path).extension().and_then(|e| e.to_str());
+    let width = crossterm::terminal::size().map(|(w, _)| w).unwrap_or(120);
+    let doc = client.diff(&a, &b, ext, width);
+
+    if json {
+        match diff_format {
+            DiffFormat::Text => {
+                let value = serde_json::json!({
+                    "tool": client.diff_engine_label(),
+                    "caption": caption,
+                    "text": diff_text::to_plain(&doc),
+                });
+                output::emit(true, &value, || {})
+            }
+            DiffFormat::Structured => output::emit(true, &doc, || {}),
+        }
+    } else {
+        if std::io::stdout().is_terminal() {
+            println!("{}", diff_text::to_ansi(&doc));
+        } else {
+            println!("{}", diff_text::to_plain(&doc));
+        }
+        Ok(())
+    }
+}
+
+fn run_cat(cfg_path: &Path, file: &str, revision: i64) -> Result<()> {
+    use std::io::Write;
+    let client = open_store_client(cfg_path)?;
+    let f = resolve_file(&client, file)?;
+    // Guard: the revision must belong to the named file (mirrors `restore`).
+    if !client.revisions(f.id)?.iter().any(|r| r.id == revision) {
+        anyhow::bail!("revision {revision} does not belong to {}", f.rel_path);
+    }
+    let bytes = client
+        .revision_content(revision)?
+        .ok_or_else(|| anyhow::anyhow!("revision {revision} has no content (deletion marker)"))?;
+    std::io::stdout().write_all(&bytes)?;
     Ok(())
 }
 
+fn run_show(cfg_path: &Path, changeset: i64, json: bool) -> Result<()> {
+    let client = open_store_client(cfg_path)?;
+    let (cs, members) = client
+        .changeset_detail(changeset)?
+        .ok_or_else(|| anyhow::anyhow!("change set {changeset} not found"))?;
+    let value = serde_json::json!({ "change_set": cs, "members": members });
+    output::emit(json, &value, || {
+        let now = util::now_unix();
+        println!(
+            "change set {} ({}) — {} file(s), {}",
+            cs.id,
+            cs.display_label(),
+            cs.file_count,
+            ago(now - cs.captured_at),
+        );
+        for m in &members {
+            println!(
+                "  {:>8}  {:<7}  {}",
+                m.revision_id, m.event_kind, m.rel_path
+            );
+        }
+    })
+}

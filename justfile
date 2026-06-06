@@ -123,3 +123,9 @@ zed-setup:
     fi
     echo "Installed allwatch tasks into ${tasks_file}"
     echo "In Zed: open the command palette and run 'task: spawn'."
+
+# --- Agent integration ---
+
+# Install the allwatch agent skill (Claude Code skill + portable ALLWATCH_AGENTS.md)
+agent-setup:
+    cargo run -p allwatch -- agent-setup

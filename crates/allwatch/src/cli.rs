@@ -21,10 +21,23 @@ pub struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = LogLevel::Info)]
     pub log: LogLevel,
 
+    /// Emit machine-readable JSON instead of human-formatted output.
+    #[arg(long, global = true)]
+    pub json: bool,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
 
+/// Shape of `diff --json` output.
+#[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]
+pub enum DiffFormat {
+    /// `{ "tool": …, "text": "<plain unified diff>" }`.
+    #[default]
+    Text,
+    /// The full structured `DiffDoc` (lines → styled spans).
+    Structured,
+}
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
@@ -128,6 +141,71 @@ pub enum Commands {
         /// Skip the confirmation prompt.
         #[arg(long)]
         yes: bool,
+    },
+
+    /// List watched sources (id, label, path).
+    Sources,
+
+    /// List files in a source (given by source id, path, or label).
+    Files {
+        /// Source id, watched path, or label.
+        source: String,
+    },
+
+    /// List a file's revisions, newest first.
+    #[command(alias = "log")]
+    Revisions {
+        /// File id or working-file path.
+        file: String,
+    },
+
+    /// Diff two revisions of a file, or a revision against the working file.
+    ///
+    /// With no `--rev`, diffs the latest revision against the working file.
+    /// One `--rev A` diffs that revision against the working file; two
+    /// (`--rev A --rev B`) diff A against B.
+    Diff {
+        /// File id or working-file path.
+        file: String,
+        /// Revision id(s). Pass once or twice; see the command help.
+        #[arg(long)]
+        rev: Vec<i64>,
+        /// Force diffing against the current working file (the default with 0–1 `--rev`).
+        #[arg(long)]
+        working: bool,
+        /// JSON diff shape (only meaningful with `--json`).
+        #[arg(long, value_enum, default_value_t = DiffFormat::Text)]
+        diff_format: DiffFormat,
+    },
+
+    /// Print a past revision's content to stdout (raw bytes; for recovery/piping).
+    Cat {
+        /// File id or working-file path.
+        file: String,
+        #[arg(long)]
+        revision: i64,
+    },
+
+    /// Show a change set and the files it touched.
+    Show {
+        /// Change set id.
+        changeset: i64,
+    },
+
+    /// Install the allwatch agent skill (Claude Code skill + a portable doc).
+    AgentSetup {
+        /// Only write the Claude Code skill (~/.claude/skills/allwatch/SKILL.md).
+        #[arg(long, conflicts_with = "generic_only")]
+        claude_only: bool,
+        /// Only write the portable ALLWATCH_AGENTS.md doc.
+        #[arg(long, conflicts_with = "claude_only")]
+        generic_only: bool,
+        /// Directory to write the portable doc into (default: current directory).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print the docs to stdout instead of writing any files.
+        #[arg(long)]
+        print: bool,
     },
 }
 

@@ -23,7 +23,7 @@ use crate::store::change_sets::{self, ChangeSetMember, ChangeSetRow};
 use crate::store::files::{self, FileRow};
 use crate::store::revisions::{self, RevisionRow};
 use crate::store::sources::{self, SourceRow};
-use crate::store::{meta, overrides, Connection, Store};
+use crate::store::{Connection, Store, meta, overrides};
 use crate::util;
 
 /// Aggregate store counts for `allwatch status` and any front-end summary.
@@ -98,6 +98,16 @@ impl Client {
         files::find_by_abs_path(self.conn(), abs_path)
     }
 
+    /// Fetch a single file row by id.
+    pub fn file(&self, id: i64) -> Result<Option<FileRow>> {
+        files::get(self.conn(), id)
+    }
+
+    /// Decompressed content of a revision (`None` for a deletion marker).
+    pub fn revision_content(&self, revision_id: i64) -> Result<Option<Vec<u8>>> {
+        revisions::content(self.conn(), revision_id)
+    }
+
     pub fn revisions(&self, file_id: i64) -> Result<Vec<RevisionRow>> {
         revisions::list_for_file(self.conn(), file_id)
     }
@@ -125,8 +135,11 @@ impl Client {
         let c = self.conn();
         let revisions: i64 = c.query_row("SELECT COUNT(*) FROM revisions", [], |r| r.get(0))?;
         let files: i64 = c.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))?;
-        let active_sources: i64 =
-            c.query_row("SELECT COUNT(*) FROM watch_sources WHERE active=1", [], |r| r.get(0))?;
+        let active_sources: i64 = c.query_row(
+            "SELECT COUNT(*) FROM watch_sources WHERE active=1",
+            [],
+            |r| r.get(0),
+        )?;
         let last_change_at: Option<i64> =
             c.query_row("SELECT MAX(captured_at) FROM revisions", [], |r| r.get(0))?;
         let db_size_bytes = meta::db_size_bytes(c)?;
@@ -251,7 +264,15 @@ mod tests {
         let mut store = Store::open(&db).unwrap();
         store
             .transaction(|c| {
-                let sid = sources::upsert(c, dir.path().to_str().unwrap(), "r", "explicit", false, true, 1)?;
+                let sid = sources::upsert(
+                    c,
+                    dir.path().to_str().unwrap(),
+                    "r",
+                    "explicit",
+                    false,
+                    true,
+                    1,
+                )?;
                 let fid = files::upsert(c, sid, "a.txt", &file.to_string_lossy(), 1)?;
                 match revisions::insert(c, &content_rev(fid, b"hello", 10))? {
                     Outcome::Inserted(_) => Ok(()),
@@ -295,9 +316,11 @@ mod tests {
         let revs = client.revisions(file.id).unwrap();
         let rev_id = revs[0].id;
         // Mismatched expected path is refused; matching path (None guard) works.
-        assert!(client
-            .restore_revision(rev_id, Some(Path::new("/nope/other.txt")))
-            .is_err());
+        assert!(
+            client
+                .restore_revision(rev_id, Some(Path::new("/nope/other.txt")))
+                .is_err()
+        );
         assert!(client.restore_revision(rev_id, None).is_ok());
     }
 }
