@@ -305,6 +305,29 @@ pub fn predecessor(conn: &Connection, file_id: i64, rev_id: i64) -> Result<Optio
         .optional()?)
 }
 
+/// Reconstruct a source's tracked contents as of `at`: for every file, the
+/// newest revision captured at or before `at`, skipping files whose newest such
+/// revision is a deletion marker (the file did not exist in the folder then).
+/// Returns `(file_id, rel_path, revision_id)` ordered by `rel_path`.
+pub fn snapshot_at(conn: &Connection, source_id: i64, at: i64) -> Result<Vec<(i64, String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT f.id, f.rel_path, r.id
+         FROM files f
+         JOIN revisions r ON r.id = (
+             SELECT r2.id FROM revisions r2
+             WHERE r2.file_id = f.id AND r2.captured_at <= ?2
+             ORDER BY r2.captured_at DESC, r2.id DESC LIMIT 1)
+         WHERE f.source_id = ?1 AND r.blob_hash IS NOT NULL
+         ORDER BY f.rel_path",
+    )?;
+    let rows = stmt
+        .query_map(params![source_id, at], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Whether the file has any revision at all.
 pub fn has_any(conn: &Connection, file_id: i64) -> Result<bool> {
     let exists: i64 = conn.query_row(
@@ -541,6 +564,36 @@ mod tests {
             .unwrap();
         assert!(content(store.conn(), del).unwrap().is_none());
         assert!(get(store.conn(), del).unwrap().unwrap().is_deletion());
+    }
+
+    #[test]
+    fn snapshot_at_reconstructs_the_folder_at_a_time() {
+        let mut store = Store::open_in_memory().unwrap();
+        let sid = store
+            .transaction(|c| {
+                let sid = sources::upsert(c, "/tmp/r", "r", "explicit", true, true, 1)?;
+                let a = files::upsert(c, sid, "a.txt", "/tmp/r/a.txt", 1)?;
+                let b = files::upsert(c, sid, "b.txt", "/tmp/r/b.txt", 1)?;
+                insert(c, &rev(a, b"a1", 10, EventKind::Create))?;
+                insert(c, &rev(a, b"a2", 20, EventKind::Modify))?;
+                insert(c, &rev(b, b"b1", 15, EventKind::Create))?;
+                insert(c, &deletion(b, 25))?;
+                Ok(sid)
+            })
+            .unwrap();
+        let paths = |at| {
+            snapshot_at(store.conn(), sid, at)
+                .unwrap()
+                .into_iter()
+                .map(|(_, p, _)| p)
+                .collect::<Vec<_>>()
+        };
+        // Before b.txt was created: only a.txt (its first revision).
+        assert_eq!(paths(12), vec!["a.txt"]);
+        // Both files present.
+        assert_eq!(paths(18), vec!["a.txt", "b.txt"]);
+        // b.txt deleted at t=25: gone from the snapshot afterwards.
+        assert_eq!(paths(30), vec!["a.txt"]);
     }
 
     #[test]

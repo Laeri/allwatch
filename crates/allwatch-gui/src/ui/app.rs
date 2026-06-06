@@ -22,9 +22,10 @@ use allwatch_core::session::{DiffMode, Focus, RestoreTarget, Session};
 
 use super::diff_view;
 use super::keymap::{
-    self, Bottom, Cancel, ConfirmNo, ConfirmYes, DecContext, DiffMarked, DiffVsCurrent, Down,
-    FocusNext, FocusPrev, Help, IncContext, MarkA, MarkB, Quit, Refresh, Restore, ScrollDiffDown,
-    ScrollDiffUp, Search, ToggleCompact, Top, Up,
+    self, Bottom, Cancel, CompareFolders, ConfirmNo, ConfirmYes, DecContext, DiffMarked,
+    DiffVsCurrent, Down, FocusNext, FocusPrev, Help, IncContext, MarkA, MarkB, MarkFolderA,
+    MarkFolderB, Quit, Refresh, Restore, ScrollDiffDown, ScrollDiffUp, Search, ToggleCompact, Top,
+    Up,
 };
 use super::theme::Theme;
 
@@ -196,6 +197,32 @@ impl AllwatchApp {
             self.status = msg;
         }
         self.session.regenerate_diff();
+        cx.notify();
+    }
+
+    fn act_mark_folder_a(&mut self, _: &MarkFolderA, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(msg) = self.session.set_folder_mark(true) {
+            self.status = msg;
+        }
+        cx.notify();
+    }
+
+    fn act_mark_folder_b(&mut self, _: &MarkFolderB, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(msg) = self.session.set_folder_mark(false) {
+            self.status = msg;
+        }
+        cx.notify();
+    }
+
+    fn act_compare_folders(&mut self, _: &CompareFolders, _: &mut Window, cx: &mut Context<Self>) {
+        match self.session.compare_folders() {
+            Some(msg) => self.status = msg,
+            None => {
+                self.session.regenerate_diff();
+                self.diff_top = 0;
+                self.diff_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            }
+        }
         cx.notify();
     }
 
@@ -609,6 +636,9 @@ impl gpui::Render for AllwatchApp {
             .on_action(cx.listener(Self::act_focus_prev))
             .on_action(cx.listener(Self::act_mark_a))
             .on_action(cx.listener(Self::act_mark_b))
+            .on_action(cx.listener(Self::act_mark_folder_a))
+            .on_action(cx.listener(Self::act_mark_folder_b))
+            .on_action(cx.listener(Self::act_compare_folders))
             .on_action(cx.listener(Self::act_diff_marked))
             .on_action(cx.listener(Self::act_diff_vs_current))
             .on_action(cx.listener(Self::act_scroll_diff_up))
@@ -719,6 +749,7 @@ fn help_body(theme: &Theme) -> gpui::Div {
         "a / b        mark A / B",
         "d            diff A ↔ B",
         "D            diff selected ↔ working",
+        "A / B, f     mark folder version A / B, compare",
         "Ctrl-d / u   scroll diff",
         "c            compact / full diff",
         "+ / -        more / less diff context",

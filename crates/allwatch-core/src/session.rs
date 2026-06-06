@@ -12,7 +12,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::client::Client;
-use crate::diff::DiffDoc;
+use crate::diff::{DiffDoc, DiffLine};
 use crate::store::blobs;
 use crate::store::change_sets::{self, ChangeSetMember, ChangeSetRow};
 use crate::store::files::{self, FileRow};
@@ -46,12 +46,23 @@ pub enum DiffMode {
     SelectedVsWorking,
     /// Two manually marked revisions (A vs B).
     Marked,
+    /// Two marked folder versions (the whole source's tree at time A vs B).
+    Folder,
 }
 
 /// A marked revision for an A↔B comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
     Rev(i64),
+}
+
+/// A marked folder version: one source's reconstructed tree as of `at`. Both
+/// sides of a folder comparison must share a `source_id` (two points in time of
+/// the same folder).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FolderVersion {
+    pub source_id: i64,
+    pub at: i64,
 }
 
 /// One side of a comparison.
@@ -108,6 +119,9 @@ pub struct Session {
     pub file_filter: String,
     pub mark_a: Option<Mark>,
     pub mark_b: Option<Mark>,
+    /// Marked folder versions for a whole-folder A↔B comparison.
+    pub mark_fa: Option<FolderVersion>,
+    pub mark_fb: Option<FolderVersion>,
     pub diff_mode: DiffMode,
 
     /// The width (columns) handed to difftastic; set by the front-end.
@@ -152,6 +166,8 @@ impl Session {
             file_filter: String::new(),
             mark_a: None,
             mark_b: None,
+            mark_fa: None,
+            mark_fb: None,
             diff_mode: DiffMode::SelectedVsWorking,
             diff_width: 80,
             diff_dirty: false,
@@ -458,6 +474,8 @@ impl Session {
                 }
                 None => Err("No revisions for this file."),
             },
+            // Handled before resolve_sides in compute_diff_full (aggregate path).
+            DiffMode::Folder => Err("Mark two folder versions (A / B) to compare."),
         }
     }
 
@@ -496,6 +514,12 @@ impl Session {
     /// selection, honoring the cache, the binary check, and the size cap.
     fn compute_diff_full(&mut self) -> (DiffDoc, String) {
         let width = self.diff_width.max(20);
+
+        // Whole-folder comparison is an aggregate of per-file diffs, not a
+        // single two-sided diff, so it has its own builder.
+        if self.diff_mode == DiffMode::Folder {
+            return self.build_folder_diff(width);
+        }
 
         let (a, b, caption) = match self.resolve_sides() {
             Ok(sides) => sides,
@@ -576,6 +600,175 @@ impl Session {
 
     pub fn diff_context(&self) -> usize {
         self.diff_context
+    }
+
+    // --- folder (whole-source) comparison ---------------------------------
+
+    /// Mark the current selection's point in time as folder version A or B: the
+    /// selected revision's timestamp in file scope, or the selected change set's
+    /// timestamp in project scope, for the currently selected source.
+    pub fn set_folder_mark(&mut self, is_a: bool) -> Option<String> {
+        let source_id = self.current_source()?.id;
+        let at = match self.scope {
+            TimelineScope::Project => self.selected_changeset()?.captured_at,
+            TimelineScope::File => self.selected_revision()?.captured_at,
+        };
+        let fv = FolderVersion { source_id, at };
+        if is_a {
+            self.mark_fa = Some(fv);
+        } else {
+            self.mark_fb = Some(fv);
+        }
+        if self.diff_mode == DiffMode::Folder {
+            self.mark_diff_dirty();
+        }
+        let which = if is_a { "A" } else { "B" };
+        Some(format!("marked folder {which} = {}", self.rel_time(at)))
+    }
+
+    /// Switch the diff pane to the whole-folder A↔B comparison. Returns a status
+    /// message if both versions are not yet marked.
+    pub fn compare_folders(&mut self) -> Option<String> {
+        if self.mark_fa.is_none() || self.mark_fb.is_none() {
+            return Some("mark two folder versions first (A / B)".into());
+        }
+        self.diff_mode = DiffMode::Folder;
+        self.mark_diff_dirty();
+        None
+    }
+
+    /// Build the aggregate diff of the two marked folder versions: a summary
+    /// header plus, for every file that differs, a header line and that file's
+    /// diff (files identical across both snapshots are skipped via a cheap blob
+    /// hash compare). Reuses the per-file diff engine.
+    fn build_folder_diff(&mut self, width: u16) -> (DiffDoc, String) {
+        use std::collections::BTreeMap;
+
+        let (a, b) = match (self.mark_fa, self.mark_fb) {
+            (Some(a), Some(b)) => (a, b),
+            _ => {
+                return (
+                    DiffDoc::message("Mark two folder versions (A / B) to compare."),
+                    String::new(),
+                );
+            }
+        };
+        if a.source_id != b.source_id {
+            return (
+                DiffDoc::message(
+                    "Folder A and B are different sources — mark two versions of the same folder.",
+                ),
+                String::new(),
+            );
+        }
+
+        let conn = self.client.conn();
+        let map_a: BTreeMap<String, i64> = revisions::snapshot_at(conn, a.source_id, a.at)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, p, r)| (p, r))
+            .collect();
+        let map_b: BTreeMap<String, i64> = revisions::snapshot_at(conn, b.source_id, b.at)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, p, r)| (p, r))
+            .collect();
+
+        // Union of paths (BTreeMap keys are already sorted).
+        let mut paths: Vec<&String> = map_a.keys().chain(map_b.keys()).collect();
+        paths.sort();
+        paths.dedup();
+
+        const MAX_FILES: usize = 200;
+        let (mut added, mut removed, mut modified, mut shown, mut truncated) = (0, 0, 0, 0, 0);
+        let mut file_lines: Vec<DiffLine> = Vec::new();
+
+        for p in paths {
+            let ra = map_a.get(p).copied();
+            let rb = map_b.get(p).copied();
+            let status = match (ra, rb) {
+                (Some(x), Some(y)) => {
+                    // Compare stored blob hashes without decompressing.
+                    let ha = revisions::get(self.client.conn(), x)
+                        .ok()
+                        .flatten()
+                        .and_then(|r| r.blob_hash);
+                    let hb = revisions::get(self.client.conn(), y)
+                        .ok()
+                        .flatten()
+                        .and_then(|r| r.blob_hash);
+                    if ha == hb {
+                        continue; // identical — skip
+                    }
+                    modified += 1;
+                    "~ modified"
+                }
+                (None, Some(_)) => {
+                    added += 1;
+                    "+ added"
+                }
+                (Some(_), None) => {
+                    removed += 1;
+                    "- removed"
+                }
+                (None, None) => continue,
+            };
+
+            if shown >= MAX_FILES {
+                truncated += 1;
+                continue;
+            }
+            shown += 1;
+
+            file_lines.push(DiffLine::meta(format!("▸ {p}  [{status}]")));
+            let a_side = ra.map(Side::Rev).unwrap_or(Side::Empty);
+            let b_side = rb.map(Side::Rev).unwrap_or(Side::Empty);
+            if self.side_is_binary(a_side) || self.side_is_binary(b_side) {
+                file_lines.push(DiffLine::meta("  (binary — diff not shown)"));
+            } else if self.side_size(a_side) > self.client.diff_max_bytes()
+                || self.side_size(b_side) > self.client.diff_max_bytes()
+            {
+                file_lines.push(DiffLine::meta("  (file too large — diff not shown)"));
+            } else {
+                let ext = std::path::Path::new(p)
+                    .extension()
+                    .and_then(|e| e.to_str());
+                let ab = self.side_bytes(a_side);
+                let bb = self.side_bytes(b_side);
+                file_lines.extend(self.client.diff(&ab, &bb, ext, width).lines);
+            }
+            file_lines.push(DiffLine::default()); // blank separator
+        }
+
+        let total = added + removed + modified;
+        let mut lines: Vec<DiffLine> = Vec::new();
+        if total == 0 {
+            lines.push(DiffLine::meta("— folders are identical —"));
+        } else {
+            lines.push(DiffLine::meta(format!(
+                "{total} file(s): {added} added, {removed} removed, {modified} modified"
+            )));
+            lines.push(DiffLine::default());
+            lines.extend(file_lines);
+            if truncated > 0 {
+                lines.push(DiffLine::meta(format!(
+                    "… {truncated} more changed file(s) not shown"
+                )));
+            }
+        }
+
+        let src_label = self
+            .sources
+            .iter()
+            .find(|s| s.id == a.source_id)
+            .map(|s| s.label.clone())
+            .unwrap_or_default();
+        let caption = format!(
+            "{src_label}  ·  A {} ↔ B {}",
+            self.rel_time(a.at),
+            self.rel_time(b.at)
+        );
+        (DiffDoc { lines }, caption)
     }
 
     // --- time formatting --------------------------------------------------
@@ -1065,6 +1258,56 @@ mod tests {
         }
         assert_eq!(sess.visible_sources.len(), 1);
         assert_eq!(sess.current_source().unwrap().label, "gamma");
+    }
+
+    #[test]
+    fn folder_compare_aggregates_added_and_modified_files() {
+        let (_dir, mut sess) = session();
+        let sid = sess.current_source().unwrap().id;
+        // A: the folder near its start (only a.txt's first revision exists).
+        // B: after b.txt and config.toml were created and a.txt was edited.
+        sess.mark_fa = Some(FolderVersion {
+            source_id: sid,
+            at: 10,
+        });
+        sess.mark_fb = Some(FolderVersion {
+            source_id: sid,
+            at: 25,
+        });
+        assert!(sess.compare_folders().is_none());
+        sess.regenerate_diff();
+
+        let text: String = sess
+            .diff_doc
+            .lines
+            .iter()
+            .map(|l| l.text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        // a.txt changed content (modified); b.txt and config.toml are new (added).
+        assert!(text.contains("a.txt"), "{text}");
+        assert!(text.contains("b.txt"), "{text}");
+        assert!(text.contains("config.toml"), "{text}");
+        assert!(text.contains("modified"), "{text}");
+        assert!(text.contains("added"), "{text}");
+        assert!(sess.diff_caption.contains('↔'));
+    }
+
+    #[test]
+    fn folder_compare_rejects_two_different_sources() {
+        let (_dir, mut sess) = session();
+        sess.mark_fa = Some(FolderVersion {
+            source_id: 1,
+            at: 10,
+        });
+        sess.mark_fb = Some(FolderVersion {
+            source_id: 999,
+            at: 25,
+        });
+        sess.compare_folders();
+        sess.regenerate_diff();
+        let text = sess.diff_doc.lines[0].text();
+        assert!(text.contains("different sources"), "{text}");
     }
 
     #[test]

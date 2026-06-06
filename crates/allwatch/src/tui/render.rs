@@ -503,6 +503,7 @@ fn render_help(f: &mut Frame, area: Rect, theme: &Theme) {
         Line::from("  a / b             mark revision A / B"),
         Line::from("  d                 diff marked A ↔ B"),
         Line::from("  D                 diff selected ↔ working file"),
+        Line::from("  A / B , f         mark folder version A / B, compare"),
         Line::from("  Ctrl-d / Ctrl-u   scroll diff"),
         Line::from("  c                 compact / full diff"),
         Line::from("  + / -             more / less diff context"),

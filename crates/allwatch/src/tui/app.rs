@@ -201,6 +201,23 @@ impl App {
                     self.status = msg;
                 }
             }
+            Action::MarkFolderA => {
+                if let Some(msg) = self.session.set_folder_mark(true) {
+                    self.status = msg;
+                }
+            }
+            Action::MarkFolderB => {
+                if let Some(msg) = self.session.set_folder_mark(false) {
+                    self.status = msg;
+                }
+            }
+            Action::CompareFolders => {
+                if let Some(msg) = self.session.compare_folders() {
+                    self.status = msg;
+                } else {
+                    self.status = "comparing folder versions…".into();
+                }
+            }
             Action::DiffMarked => self.session.set_diff_mode(DiffMode::Marked),
             Action::DiffVsCurrent => self.session.set_diff_mode(DiffMode::SelectedVsWorking),
             Action::ScrollDiffUp => self.diff_scroll = self.diff_scroll.saturating_sub(8),
