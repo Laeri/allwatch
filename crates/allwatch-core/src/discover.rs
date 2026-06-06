@@ -61,17 +61,47 @@ fn is_git_repo(dir: &Path) -> bool {
     dir.join(".git").exists()
 }
 
+/// Progress emitted while [`find_git_repos_with_progress`] walks the tree.
+/// `current` borrows the directory being read; copy it if it must outlive the
+/// callback (e.g. to send across a channel).
+pub struct ScanProgress<'a> {
+    pub dirs_scanned: usize,
+    pub repos_found: usize,
+    pub current: &'a Path,
+}
+
 /// Find git repository roots under `root`, pruning `except` globs and known
 /// noise directories, and not descending into a repo once found.
 pub fn find_git_repos(root: &Path, max_depth: usize, except: &[String]) -> Result<Vec<PathBuf>> {
+    find_git_repos_with_progress(root, max_depth, except, |_| {})
+}
+
+/// Like [`find_git_repos`] but invokes `on_progress` for each directory visited.
+/// The callback runs on the scanning thread, so it must not block for long.
+pub fn find_git_repos_with_progress<F>(
+    root: &Path,
+    max_depth: usize,
+    except: &[String],
+    mut on_progress: F,
+) -> Result<Vec<PathBuf>>
+where
+    F: FnMut(ScanProgress<'_>),
+{
     let excluded = build_globset(except)?;
     let mut repos = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut dirs_scanned = 0usize;
 
     while let Some((dir, depth)) = stack.pop() {
         if is_noise_dir(&dir) || excluded.is_match(&dir) {
             continue;
         }
+        dirs_scanned += 1;
+        on_progress(ScanProgress {
+            dirs_scanned,
+            repos_found: repos.len(),
+            current: &dir,
+        });
         if is_git_repo(&dir) {
             repos.push(dir);
             continue; // do not descend into a repo
@@ -139,6 +169,27 @@ mod tests {
         let repos = find_git_repos(root, 6, &except).unwrap();
         assert!(repos.contains(&root.join("keep")));
         assert!(!repos.contains(&root.join("skip")));
+    }
+
+    #[test]
+    fn progress_callback_reports_dirs_and_repos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mkrepo(&root.join("a"));
+        mkrepo(&root.join("b/c"));
+
+        let mut max_dirs = 0usize;
+        let mut max_repos = 0usize;
+        let repos = find_git_repos_with_progress(root, 6, &[], |p| {
+            max_dirs = max_dirs.max(p.dirs_scanned);
+            max_repos = max_repos.max(p.repos_found);
+            assert!(p.current.exists(), "current dir should exist while scanning");
+        })
+        .unwrap();
+        assert_eq!(repos.len(), 2);
+        assert!(max_dirs >= 2, "should have visited several directories");
+        // repos_found is reported before pushing, so it reaches len-1 mid-scan.
+        assert!(max_repos >= 1, "should observe a repo found mid-scan");
     }
 
     #[test]
