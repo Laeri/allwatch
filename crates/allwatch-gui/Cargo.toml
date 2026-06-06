@@ -17,8 +17,14 @@ anyhow = "1.0"
 # gpui is git-only and pins a recent toolchain (Zed's rust-toolchain is 1.95+),
 # so it is optional and enabled via the `gpui` feature. Without the feature this
 # crate builds as a stub on any toolchain.
+#
+# gpui_platform pulls in gpui_linux with default-features disabled (Zed's workspace
+# sets default-features = false), so the wayland/x11 backends are NOT compiled in
+# unless we opt back into them here. Without these, gpui_linux's runtime compositor
+# match has its Wayland/X11 arms cfg'd out and falls through to unreachable!() —
+# panicking at startup on any real Linux session.
 gpui = { git = "https://github.com/zed-industries/zed", rev = "61cdd8d180c4271c36caa76c9e8086d9459cdb2f", optional = true }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "61cdd8d180c4271c36caa76c9e8086d9459cdb2f", optional = true }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "61cdd8d180c4271c36caa76c9e8086d9459cdb2f", features = ["wayland", "x11"], optional = true }
 
 [features]
 default = []
