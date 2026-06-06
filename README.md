@@ -28,6 +28,22 @@ grows without bound.
   compare any revision against any other or against the working file; restore any revision.
 - **Autostart** via launchd / systemd-user / Task Scheduler.
 
+## Install
+
+| Channel | Command |
+|---|---|
+| **crates.io** | `cargo install allwatch` |
+| **Arch (AUR), from source** | `yay -S allwatch` (or `paru -S allwatch`) |
+| **Arch (AUR), prebuilt** | `yay -S allwatch-bin` |
+| **Debian/Ubuntu** | download the `.deb` from [Releases](https://github.com/laeri/allwatch/releases) → `sudo dpkg -i allwatch_*.deb` |
+| **Fedora/RHEL** | download the `.rpm` from [Releases](https://github.com/laeri/allwatch/releases) → `sudo dnf install ./allwatch-*.rpm` |
+| **Flatpak** | see [`packaging/flatpak/`](packaging/flatpak/README.md) (note: sandboxed FS access) |
+| **Prebuilt binary** | grab a tarball for your target from [Releases](https://github.com/laeri/allwatch/releases) |
+| **From source** | `git clone … && cargo install --path crates/allwatch` (or `just install-cli`) |
+
+Optional: install [difftastic](https://github.com/Wilfred/difftastic) (`difft` on
+`PATH`) for structural diffs; allwatch falls back to a built-in line diff without it.
+
 ## Quick start
 
 ```sh
@@ -178,3 +194,43 @@ the TUI maps `DiffDoc` to ratatui `Text`, the GUI maps it to gpui text.
 
 Requires the `difft` binary on `PATH` for structural diffs (optional — falls back to a
 built-in line diff otherwise).
+
+## Releasing
+
+Releases are driven by `just` recipes (run `just --list` to see them all). Prereqs:
+`cargo login` once for crates.io, plus the per-channel tools noted below.
+
+```sh
+# 1. Bump the workspace version everywhere (needs: cargo install cargo-edit)
+just release-version 0.2.0      # then edit CHANGELOG.md and commit
+
+# 2. Tag + push — triggers .github/workflows/release.yml, which builds the Linux
+#    binaries and attaches tarballs + sha256 to a GitHub Release.
+just release-tag 0.2.0
+
+# 3. Publish the crates (core → daemon → allwatch) to crates.io
+just publish-check              # dry-run core
+just publish
+
+# 4. Distro packages
+just deb                        # needs: cargo install cargo-deb
+just rpm                        # needs: cargo install cargo-generate-rpm
+just dist-tarball               # local tarball + sha256 for the host target
+```
+
+Per-channel packaging lives under `packaging/`:
+
+- `packaging/aur/` — `allwatch` (source) and `allwatch-bin` (prebuilt) PKGBUILDs;
+  bump `pkgver`, then `just aur-update-sums && just aur-srcinfo && just aur-test`.
+- `packaging/flatpak/` — manifest + vendored Cargo sources; bump the tag/sha256,
+  then `just flatpak-sources && just flatpak-build`.
+
+`allwatch-gui` is excluded from the workspace and is **not** published to any of
+these channels.
+
+## License
+
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at
+your option. Unless you explicitly state otherwise, any contribution you submit
+for inclusion in this project shall be dual-licensed as above, without any
+additional terms or conditions.

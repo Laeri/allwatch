@@ -1,0 +1,37 @@
+id: me.laeri.allwatch
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: allwatch
+
+# allwatch is a terminal app that records a history of files you change. The
+# sandbox must be able to read/write the folders it watches; --filesystem=home
+# grants the user's home dir. Narrow this (or switch to specific folders) to
+# taste — anything outside the granted paths is invisible to the daemon.
+finish-args:
+  - --filesystem=home
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/allwatch/cargo
+
+modules:
+  - name: allwatch
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release -p allwatch
+      - install -Dm755 target/release/allwatch /app/bin/allwatch
+      - install -Dm644 LICENSE-MIT /app/share/licenses/allwatch/LICENSE-MIT
+      - install -Dm644 LICENSE-APACHE /app/share/licenses/allwatch/LICENSE-APACHE
+    sources:
+      # Source the tagged release tarball. Update the version + sha256 at release
+      # time (the sha256 of github's archive tarball for the tag).
+      - type: archive
+        url: https://github.com/laeri/allwatch/archive/refs/tags/v0.1.0.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+      # Vendored Cargo dependencies for the offline build. Regenerate with:
+      #   just flatpak-sources
+      - cargo-sources.json

@@ -1,0 +1,32 @@
+# Maintainer: laeri <claude@laeri.me>
+pkgname=allwatch-bin
+_pkgname=allwatch
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Local file-history daemon + TUI (à la IntelliJ Local History) — prebuilt binary"
+arch=('x86_64' 'aarch64')
+url="https://github.com/laeri/allwatch"
+license=('MIT OR Apache-2.0')
+depends=('gcc-libs')
+optdepends=('difftastic: structural diffs in the TUI')
+provides=('allwatch')
+conflicts=('allwatch')
+source_x86_64=("$pkgname-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/allwatch-v$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("$pkgname-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/allwatch-v$pkgver-aarch64-unknown-linux-gnu.tar.gz")
+# Filled in at release time with `just aur-update-sums` (updpkgsums).
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+    # The release tarball layout (flat vs. nested) is handled by locating files.
+    local bin license_mit license_apache readme
+    bin="$(find "$srcdir" -type f -name allwatch | head -1)"
+    license_mit="$(find "$srcdir" -type f -name LICENSE-MIT | head -1)"
+    license_apache="$(find "$srcdir" -type f -name LICENSE-APACHE | head -1)"
+    readme="$(find "$srcdir" -type f -name README.md | head -1)"
+
+    install -Dm0755 "$bin" "$pkgdir/usr/bin/allwatch"
+    install -Dm0644 "$license_mit" "$pkgdir/usr/share/licenses/$_pkgname/LICENSE-MIT"
+    install -Dm0644 "$license_apache" "$pkgdir/usr/share/licenses/$_pkgname/LICENSE-APACHE"
+    install -Dm0644 "$readme" "$pkgdir/usr/share/doc/$_pkgname/README.md"
+}

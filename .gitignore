@@ -1,2 +1,12 @@
 /target
 **/target
+
+# Release / packaging build artifacts
+/dist
+/packaging/flatpak/build
+/packaging/flatpak/.flatpak-builder
+# AUR makepkg leftovers (PKGBUILD and .SRCINFO are tracked; build outputs are not)
+/packaging/aur/*/pkg
+/packaging/aur/*/src
+/packaging/aur/*/*.pkg.tar.zst
+/packaging/aur/*/*.tar.gz

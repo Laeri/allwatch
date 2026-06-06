@@ -2,7 +2,15 @@
 name = "allwatch-daemon"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "allwatch background watcher: the file-system ingest pipeline (sole DB writer)."
+keywords = ["file-history", "watcher", "filesystem", "daemon"]
+categories = ["filesystem", "development-tools"]
+readme = "README.md"
 
 [dependencies]
 allwatch-core = { workspace = true }

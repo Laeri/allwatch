@@ -1,0 +1,41 @@
+name: Release
+
+# Cut a release by pushing a tag, e.g.:  just release-tag 0.1.0
+# (which runs `git tag -a v0.1.0 && git push origin v0.1.0`).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # needed to create the GitHub Release and upload assets
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Build the `allwatch` binary for each Linux target, archive it together with
+  # the README + licenses, generate a sha256 checksum, and attach everything to
+  # the GitHub Release for the pushed tag (created automatically if missing).
+  # allwatch-gui is intentionally not released here.
+  upload-assets:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/upload-rust-binary-action@v1
+        with:
+          bin: allwatch
+          # Asset name: allwatch-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+          archive: $bin-$tag-$target
+          target: ${{ matrix.target }}
+          # Bundle docs + both licenses inside the tarball.
+          include: README.md,LICENSE-MIT,LICENSE-APACHE
+          # Emit a .sha256 alongside each archive.
+          checksum: sha256
+          token: ${{ secrets.GITHUB_TOKEN }}

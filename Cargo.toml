@@ -15,11 +15,17 @@ exclude = ["crates/allwatch-gui"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+authors = ["laeri <claude@laeri.me>"]
+repository = "https://github.com/laeri/allwatch"
+homepage = "https://github.com/laeri/allwatch"
 
 [workspace.dependencies]
-# Internal crates
-allwatch-core = { path = "crates/allwatch-core" }
-allwatch-daemon = { path = "crates/allwatch-daemon" }
+# Internal crates (version is required alongside `path` so the crates can be
+# published to crates.io; cargo strips the path and uses the version there).
+allwatch-core = { path = "crates/allwatch-core", version = "0.1.0" }
+allwatch-daemon = { path = "crates/allwatch-daemon", version = "0.1.0" }
 
 # Shared third-party dependencies (single source of truth for versions).
 ansi-to-tui = "8.0.1"

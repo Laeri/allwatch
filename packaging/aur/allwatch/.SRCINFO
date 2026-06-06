@@ -1,0 +1,15 @@
+pkgbase = allwatch
+	pkgdesc = Local file-history daemon + TUI (à la IntelliJ Local History)
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/laeri/allwatch
+	arch = x86_64
+	arch = aarch64
+	license = MIT OR Apache-2.0
+	makedepends = cargo
+	depends = gcc-libs
+	optdepends = difftastic: structural diffs in the TUI
+	source = allwatch-0.1.0.tar.gz::https://github.com/laeri/allwatch/archive/refs/tags/v0.1.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = allwatch
