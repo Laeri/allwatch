@@ -56,6 +56,12 @@ fn is_noise_dir(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a directory entry name is "hidden" (starts with a dot), e.g.
+/// `.config` or `.github`. Discovery never descends into these.
+fn is_hidden_dir(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|n| n.starts_with('.'))
+}
+
 fn is_git_repo(dir: &Path) -> bool {
     // `.git` is a directory in a normal repo, a file in a worktree/submodule.
     dir.join(".git").exists()
@@ -121,10 +127,18 @@ where
                 Ok(t) => t,
                 Err(_) => continue,
             };
-            // Skip symlinks to avoid cycles and double-watching.
-            if file_type.is_dir() && !file_type.is_symlink() {
-                stack.push((entry.path(), depth + 1));
+            if !file_type.is_dir() || file_type.is_symlink() {
+                // Skip files, and symlinks (which could form cycles or cause
+                // double-watching).
+                continue;
             }
+            // Skip hidden directories: dotfolders (`.config`, `.github`, ...)
+            // rarely contain tracked repos and make scans much slower. The scan
+            // root itself is exempt because we only filter child entries here.
+            if is_hidden_dir(&entry.file_name()) {
+                continue;
+            }
+            stack.push((entry.path(), depth + 1));
         }
     }
 
@@ -193,11 +207,35 @@ mod tests {
     }
 
     #[test]
+    fn skips_hidden_dirs_but_not_hidden_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        // A repo inside a dotfolder must NOT be discovered.
+        mkrepo(&root.join(".config/app"));
+        mkrepo(&root.join("visible"));
+        let repos = find_git_repos(root, 6, &[]).unwrap();
+        assert!(repos.contains(&root.join("visible")));
+        assert!(!repos.iter().any(|p| p.starts_with(root.join(".config"))));
+
+        // But a repo passed *as* the hidden root is still discovered.
+        let hidden_root = root.join(".dotroot");
+        mkrepo(&hidden_root);
+        assert_eq!(
+            find_git_repos(&hidden_root, 6, &[]).unwrap(),
+            vec![hidden_root]
+        );
+    }
+
+    #[test]
     fn respects_max_depth() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         mkrepo(&root.join("x/y/z/repo"));
         assert!(find_git_repos(root, 2, &[]).unwrap().is_empty());
-        assert!(find_git_repos(root, 5, &[]).unwrap().contains(&root.join("x/y/z/repo")));
+        assert!(
+            find_git_repos(root, 5, &[])
+                .unwrap()
+                .contains(&root.join("x/y/z/repo"))
+        );
     }
 }
