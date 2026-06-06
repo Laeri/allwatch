@@ -70,4 +70,11 @@ the GUI to browse it.
 - **No in-app search** yet (the TUI's `/` filter). Needs a gpui text input.
 - **Diff width** is a fixed column count (160); could be derived from the diff
   pane's pixel width.
-- Mouse selection of list rows is not wired (keyboard navigation only).
+
+## Mouse
+
+Clicking a row in the sources, files, or timeline pane focuses that pane and
+selects the row (the keyboard shortcuts still work as before). The lists and the
+diff pane scroll with the mouse wheel. Note: wheel-scrolling the diff does not
+update the `Ctrl-d`/`Ctrl-u` page position, so a subsequent keyboard scroll
+jumps back to the tracked offset.

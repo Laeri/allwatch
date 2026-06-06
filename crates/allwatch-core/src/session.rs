@@ -607,6 +607,43 @@ impl Session {
         }
     }
 
+    /// Focus the sources pane and select a source by absolute index (e.g. from a
+    /// mouse click). Reloads the file/timeline lists if the selection changed.
+    pub fn select_source(&mut self, ix: usize) {
+        if ix >= self.sources.len() {
+            return;
+        }
+        self.focus = Focus::Sources;
+        if ix != self.sel_source {
+            self.sel_source = ix;
+            self.reload_files();
+        }
+    }
+
+    /// Focus the files pane and select a visible file by absolute index. Reloads
+    /// the timeline if the selection changed.
+    pub fn select_file(&mut self, ix: usize) {
+        if ix >= self.visible_files.len() {
+            return;
+        }
+        self.focus = Focus::Files;
+        if ix != self.sel_file {
+            self.sel_file = ix;
+            self.reload_revisions();
+        }
+    }
+
+    /// Focus the timeline pane and select a revision by absolute index.
+    pub fn select_rev(&mut self, ix: usize) {
+        if ix >= self.revisions.len() {
+            return;
+        }
+        self.focus = Focus::Timeline;
+        self.sel_rev = ix;
+        self.diff_mode = DiffMode::SelectedVsWorking;
+        self.mark_diff_dirty();
+    }
+
     pub fn set_diff_mode(&mut self, mode: DiffMode) {
         self.diff_mode = mode;
         self.mark_diff_dirty();
@@ -895,6 +932,27 @@ mod tests {
         assert_eq!(sess.sel_file, 2);
         sess.move_selection(-100); // clamp to first
         assert_eq!(sess.sel_file, 0);
+    }
+
+    #[test]
+    fn select_by_index_focuses_pane_and_reloads() {
+        let (_dir, mut sess) = session();
+        // Clicking a file focuses Files, selects it, and reloads its timeline.
+        sess.select_file(1);
+        assert_eq!(sess.focus, Focus::Files);
+        assert_eq!(sess.sel_file, 1);
+        assert_eq!(sess.selected_file().unwrap().rel_path, "b.txt");
+        // b.txt: its Create plus the label snapshot pinned for every tracked file.
+        assert_eq!(sess.revisions.len(), 2);
+        // Clicking a revision focuses Timeline and sets the working-diff mode.
+        sess.focus = Focus::Files;
+        sess.select_rev(0);
+        assert_eq!(sess.focus, Focus::Timeline);
+        assert_eq!(sess.sel_rev, 0);
+        assert_eq!(sess.diff_mode, DiffMode::SelectedVsWorking);
+        // Out-of-range indices are ignored.
+        sess.select_file(99);
+        assert_eq!(sess.sel_file, 1);
     }
 
     #[test]

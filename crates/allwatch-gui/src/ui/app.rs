@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{
-    div, prelude::*, px, rgba, AnyElement, Context, FocusHandle, ScrollStrategy,
+    div, prelude::*, px, rgba, AnyElement, Context, FocusHandle, MouseButton, ScrollStrategy,
     UniformListScrollHandle, Window,
 };
 
@@ -123,6 +123,16 @@ impl AllwatchApp {
                 .scroll_to_item(self.session.sel_rev, ScrollStrategy::Center),
             Focus::Sources => {}
         }
+        cx.notify();
+    }
+
+    /// Recompute the diff after a mouse selection. Unlike [`Self::after_nav`] this
+    /// does not recenter the clicked list (the row the user clicked is already in
+    /// view), it only resets the diff pane to the top.
+    fn after_click(&mut self, cx: &mut Context<Self>) {
+        self.session.regenerate_diff();
+        self.diff_top = 0;
+        self.diff_scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -271,16 +281,26 @@ impl AllwatchApp {
         let list = gpui::uniform_list(
             "sources",
             self.session.sources.len(),
-            cx.processor(|this, range: Range<usize>, _w, _c| {
+            cx.processor(|this, range: Range<usize>, _w, cx| {
                 let active = this.session.focus == Focus::Sources;
                 range
                     .map(|ix| {
                         let s = &this.session.sources[ix];
-                        nav_row(
+                        let row = nav_row(
                             s.label.clone(),
                             ix == this.session.sel_source,
                             active,
                             &this.theme,
+                        );
+                        row.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _w, cx| {
+                                if this.mode != Mode::Browse {
+                                    return;
+                                }
+                                this.session.select_source(ix);
+                                this.after_click(cx);
+                            }),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -295,7 +315,7 @@ impl AllwatchApp {
         let list = gpui::uniform_list(
             "files",
             self.session.visible_files.len(),
-            cx.processor(|this, range: Range<usize>, _w, _c| {
+            cx.processor(|this, range: Range<usize>, _w, cx| {
                 let active = this.session.focus == Focus::Files;
                 range
                     .map(|ix| {
@@ -306,7 +326,17 @@ impl AllwatchApp {
                             .and_then(|&i| this.session.files.get(i))
                             .map(|f| f.rel_path.clone())
                             .unwrap_or_default();
-                        nav_row(label, ix == this.session.sel_file, active, &this.theme)
+                        let row = nav_row(label, ix == this.session.sel_file, active, &this.theme);
+                        row.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _w, cx| {
+                                if this.mode != Mode::Browse {
+                                    return;
+                                }
+                                this.session.select_file(ix);
+                                this.after_click(cx);
+                            }),
+                        )
                     })
                     .collect::<Vec<_>>()
             }),
@@ -321,7 +351,7 @@ impl AllwatchApp {
         let list = gpui::uniform_list(
             "timeline",
             self.session.revisions.len(),
-            cx.processor(|this, range: Range<usize>, _w, _c| {
+            cx.processor(|this, range: Range<usize>, _w, cx| {
                 let active = this.session.focus == Focus::Timeline;
                 range
                     .map(|ix| {
@@ -337,7 +367,17 @@ impl AllwatchApp {
                             rev.event_kind,
                             mark
                         );
-                        nav_row(label, ix == this.session.sel_rev, active, &this.theme)
+                        let row = nav_row(label, ix == this.session.sel_rev, active, &this.theme);
+                        row.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _w, cx| {
+                                if this.mode != Mode::Browse {
+                                    return;
+                                }
+                                this.session.select_rev(ix);
+                                this.after_click(cx);
+                            }),
+                        )
                     })
                     .collect::<Vec<_>>()
             }),
