@@ -665,8 +665,8 @@ impl gpui::Render for AllwatchApp {
                             .flex()
                             .flex_col()
                             .w(px(360.))
-                            .gap_1()
-                            .p_1()
+                            .gap_3()
+                            .p_2()
                             .child(div().h(px(140.)).child(self.sources_pane(&theme, cx)))
                             .child(div().flex_1().overflow_hidden().child(self.files_pane(&theme, cx)))
                             .child(
@@ -701,6 +701,9 @@ fn pane_title(title: &str, active: bool, theme: &Theme) -> gpui::Div {
     div()
         .px_2()
         .py_1()
+        // A touch larger and heavier than body text so pane headers stand out.
+        .text_size(px(15.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(if active { theme.accent } else { theme.muted })
         .child(title.to_string())
 }
