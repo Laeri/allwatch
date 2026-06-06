@@ -1,0 +1,25 @@
+[package]
+name = "allwatch"
+version.workspace = true
+edition.workspace = true
+description = "Local file-history daemon + TUI (à la IntelliJ Local History)."
+
+[[bin]]
+name = "allwatch"
+path = "src/main.rs"
+
+[dependencies]
+allwatch-core = { workspace = true, features = ["clap"] }
+allwatch-daemon = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+crossbeam-channel = { workspace = true }
+crossterm = { workspace = true }
+dunce = { workspace = true }
+ratatui = { workspace = true }
+serde = { workspace = true }
+time = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

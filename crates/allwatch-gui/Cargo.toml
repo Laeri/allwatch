@@ -1,0 +1,25 @@
+[package]
+name = "allwatch-gui"
+version = "0.1.0"
+edition = "2024"
+description = "gpui-based graphical history browser + diff viewer for allwatch."
+# Standalone (excluded from the root workspace) so the core/daemon/TUI build
+# without gpui. Build the real GUI with:  cargo run --features gpui
+
+[[bin]]
+name = "allwatch-gui"
+path = "src/main.rs"
+
+[dependencies]
+allwatch-core = { path = "../allwatch-core" }
+anyhow = "1.0"
+
+# gpui is git-only and pins a recent toolchain (Zed's rust-toolchain is 1.95+),
+# so it is optional and enabled via the `gpui` feature. Without the feature this
+# crate builds as a stub on any toolchain.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "61cdd8d180c4271c36caa76c9e8086d9459cdb2f", optional = true }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "61cdd8d180c4271c36caa76c9e8086d9459cdb2f", optional = true }
+
+[features]
+default = []
+gpui = ["dep:gpui", "dep:gpui_platform"]

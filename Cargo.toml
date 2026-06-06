@@ -1,0 +1,52 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/allwatch-core",
+    "crates/allwatch-daemon",
+    "crates/allwatch",
+]
+# allwatch-gui pulls gpui's large, git-only dependency tree and needs a recent
+# toolchain (Zed pins Rust 1.95+) plus full Xcode on macOS. It is EXCLUDED from
+# this workspace so that core/daemon/TUI build and test without ever resolving
+# or fetching gpui. Build the GUI from its own directory:
+#     cd crates/allwatch-gui && cargo run --features gpui
+exclude = ["crates/allwatch-gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+# Internal crates
+allwatch-core = { path = "crates/allwatch-core" }
+allwatch-daemon = { path = "crates/allwatch-daemon" }
+
+# Shared third-party dependencies (single source of truth for versions).
+ansi-to-tui = "8.0.1"
+anyhow = "1.0.102"
+blake3 = "1.8.5"
+clap = { version = "4.6.1", features = ["derive", "env"] }
+crossbeam-channel = "0.5.15"
+crossterm = "0.29.0"
+ctrlc = { version = "3.5.2", features = ["termination"] }
+directories = "6.0.0"
+dunce = "1.0.5"
+globset = "0.4.18"
+humansize = "2.1.3"
+ignore = "0.4.25"
+notify = "8.2.0"
+notify-debouncer-full = "0.7.0"
+parse-size = { version = "1.1.0", features = ["std"] }
+proptest = "1.8.0"
+ratatui = { version = "0.30.0", features = ["crossterm"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1.0.228", features = ["derive"] }
+similar = { version = "3.1.1", features = ["inline", "unicode"] }
+tempfile = "3.27.0"
+time = { version = "0.3.45", features = ["formatting", "macros", "local-offset", "parsing"] }
+toml = "1.1.2"
+toml_edit = "0.25.12"
+tracing = "0.1.44"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+zstd = "0.13.3"

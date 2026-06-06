@@ -1,0 +1,152 @@
+//! Discovering git repositories beneath a root directory.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use globset::{Glob, GlobSet, GlobSetBuilder};
+use tracing::debug;
+
+use crate::paths;
+
+/// Directory names that neither discovery nor the watcher ever descends into or
+/// records. Shared by `discover`, the daemon's startup scan, and the live filter
+/// so all three agree on what counts as build/cache/VCS noise.
+pub const NOISE_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    ".cache",
+    ".cargo",
+    ".rustup",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    "dist",
+    "build",
+    ".idea",
+    ".gradle",
+];
+
+/// Whether `name` is a build/cache/VCS directory we never track or descend into.
+pub fn is_noise_dir_name(name: &str) -> bool {
+    NOISE_DIRS.contains(&name)
+}
+
+/// Build a [`GlobSet`] from glob/path patterns, expanding `~` and `$ENV` first.
+pub fn build_globset(patterns: &[String]) -> Result<GlobSet> {
+    let mut builder = GlobSetBuilder::new();
+    for pat in patterns {
+        let expanded = paths::expand(pat);
+        let s = expanded.to_string_lossy();
+        match Glob::new(&s) {
+            Ok(g) => {
+                builder.add(g);
+            }
+            Err(e) => debug!("ignoring invalid glob {pat:?}: {e}"),
+        }
+    }
+    Ok(builder.build()?)
+}
+
+fn is_noise_dir(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(is_noise_dir_name)
+        .unwrap_or(false)
+}
+
+fn is_git_repo(dir: &Path) -> bool {
+    // `.git` is a directory in a normal repo, a file in a worktree/submodule.
+    dir.join(".git").exists()
+}
+
+/// Find git repository roots under `root`, pruning `except` globs and known
+/// noise directories, and not descending into a repo once found.
+pub fn find_git_repos(root: &Path, max_depth: usize, except: &[String]) -> Result<Vec<PathBuf>> {
+    let excluded = build_globset(except)?;
+    let mut repos = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+
+    while let Some((dir, depth)) = stack.pop() {
+        if is_noise_dir(&dir) || excluded.is_match(&dir) {
+            continue;
+        }
+        if is_git_repo(&dir) {
+            repos.push(dir);
+            continue; // do not descend into a repo
+        }
+        if depth >= max_depth {
+            continue;
+        }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => {
+                debug!("cannot read {}: {e}", dir.display());
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
+            let file_type = match entry.file_type() {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
+            // Skip symlinks to avoid cycles and double-watching.
+            if file_type.is_dir() && !file_type.is_symlink() {
+                stack.push((entry.path(), depth + 1));
+            }
+        }
+    }
+
+    repos.sort();
+    Ok(repos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn mkrepo(dir: &Path) {
+        fs::create_dir_all(dir.join(".git")).unwrap();
+    }
+
+    #[test]
+    fn finds_nested_repos_and_prunes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mkrepo(&root.join("a"));
+        mkrepo(&root.join("b/c"));
+        // A repo nested inside another should NOT be discovered separately.
+        mkrepo(&root.join("a/inner"));
+        // Noise dir holding a "repo" must be skipped.
+        fs::create_dir_all(root.join("node_modules/pkg/.git")).unwrap();
+
+        let repos = find_git_repos(root, 6, &[]).unwrap();
+        assert!(repos.contains(&root.join("a")));
+        assert!(repos.contains(&root.join("b/c")));
+        assert!(!repos.contains(&root.join("a/inner")));
+        assert!(!repos.iter().any(|p| p.starts_with(root.join("node_modules"))));
+    }
+
+    #[test]
+    fn except_glob_excludes_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mkrepo(&root.join("keep"));
+        mkrepo(&root.join("skip"));
+        let except = vec![root.join("skip").to_string_lossy().into_owned()];
+        let repos = find_git_repos(root, 6, &except).unwrap();
+        assert!(repos.contains(&root.join("keep")));
+        assert!(!repos.contains(&root.join("skip")));
+    }
+
+    #[test]
+    fn respects_max_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        mkrepo(&root.join("x/y/z/repo"));
+        assert!(find_git_repos(root, 2, &[]).unwrap().is_empty());
+        assert!(find_git_repos(root, 5, &[]).unwrap().contains(&root.join("x/y/z/repo")));
+    }
+}

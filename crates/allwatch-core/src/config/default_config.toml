@@ -1,0 +1,61 @@
+# allwatch configuration
+# Paths support ~ and $ENV expansion.
+
+[storage]
+# db_path = "~/.local/share/allwatch/history.db"   # default: platform data dir
+retention_days = 14          # delete revisions older than this (0 = unlimited)
+max_total_size = "2 GiB"     # budget for stored (compressed) blob content; oldest
+                             # revisions evicted above it. The .db file itself may
+                             # exceed this somewhat (indexes, WAL, free pages).
+max_file_size  = "5 MiB"     # skip snapshotting files larger than this
+zstd_level     = 9           # 1..=22
+vacuum_every   = "24h"       # how often to VACUUM after GC
+
+[daemon]
+debounce_ms       = 400      # coalesce editor save-bursts
+batch_max_events  = 256      # writer flushes a txn at this many events ...
+flush_interval_ms = 750      # ... or after this long
+changeset_gap_ms  = 3000     # edits within this idle gap group into one change set
+
+# --- Explicit folders to watch (need NOT be git repos) ---
+# [[watch]]
+# path = "~/Projects/notes"
+# label = "Notes"
+# respect_gitignore = false
+
+# --- Discover all git repos under these roots ---
+[discover]
+roots = []                   # e.g. ["~"] — seeded by `allwatch init`
+max_depth = 6
+except = ["**/node_modules/**", "**/target/**"]   # prune dirs / exclude repos
+additional = []              # extra non-git folders to also watch
+
+[gitignore]
+respect = true               # ignore gitignored files by default
+# re-include specific ignored files (these win over .gitignore; .git/ is NEVER tracked)
+track_overrides = []
+
+[ui]
+theme = "rose-pine"          # builtin: "rose-pine" | "tokyo-night", or set theme_path
+# theme_path = "~/.config/allwatch/themes/mine.toml"
+diff_tool = "difftastic"     # "difftastic" | "similar"
+diff_display = "side-by-side"
+date_format = "[year]-[month]-[day] [hour]:[minute]"   # `time` crate format
+show_help_bar = true         # show the key-hint bar at the bottom
+
+[keys]
+quit = "q"
+focus_next = "Tab"
+focus_prev = "BackTab"
+up = ["k", "Up"]
+down = ["j", "Down"]
+mark_a = "a"
+mark_b = "b"
+diff_marked = "d"
+diff_vs_current = "D"
+restore = "r"
+toggle_track = "t"
+toggle_scope = "p"
+create_label = "L"
+refresh = "R"
+help = "?"

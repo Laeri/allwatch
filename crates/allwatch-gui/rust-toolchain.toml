@@ -1,0 +1,4 @@
+# gpui (Zed) requires a recent toolchain; pin this crate to stable (>= 1.95).
+# The rest of the workspace still builds on the system default toolchain.
+[toolchain]
+channel = "stable"
