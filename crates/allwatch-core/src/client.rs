@@ -27,6 +27,7 @@ use crate::store::{meta, overrides, Connection, Store};
 use crate::util;
 
 /// Aggregate store counts for `allwatch status` and any front-end summary.
+#[derive(serde::Serialize)]
 pub struct Stats {
     pub db_size_bytes: u64,
     pub active_sources: i64,
@@ -89,6 +90,12 @@ impl Client {
 
     pub fn files(&self, source_id: i64) -> Result<Vec<FileRow>> {
         files::list_for_source(self.conn(), source_id)
+    }
+
+    /// Look up a file by its canonical absolute path. Lets non-interactive
+    /// commands address a file by path instead of a numeric id.
+    pub fn file_by_path(&self, abs_path: &str) -> Result<Option<FileRow>> {
+        files::find_by_abs_path(self.conn(), abs_path)
     }
 
     pub fn revisions(&self, file_id: i64) -> Result<Vec<RevisionRow>> {

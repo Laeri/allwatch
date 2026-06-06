@@ -136,7 +136,7 @@ pub fn restore_revision(
 }
 
 /// The outcome of rolling back to a change set.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct RollbackReport {
     pub restored: Vec<PathBuf>,
     pub deleted: Vec<PathBuf>,

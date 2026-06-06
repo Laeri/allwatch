@@ -23,7 +23,7 @@ pub struct NewChangeSet {
 }
 
 /// A change set row with member counts.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ChangeSetRow {
     pub id: i64,
     pub captured_at: i64,
@@ -52,13 +52,14 @@ impl ChangeSetRow {
 }
 
 /// A revision belonging to a change set, joined with its file for display.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ChangeSetMember {
     pub revision_id: i64,
     pub file_id: i64,
     pub rel_path: String,
     pub abs_path: String,
     pub event_kind: String,
+    #[serde(serialize_with = "crate::util::serde_hex::serialize_opt")]
     pub blob_hash: Option<Vec<u8>>,
     pub mode_bits: Option<u32>,
     pub size_orig: i64,

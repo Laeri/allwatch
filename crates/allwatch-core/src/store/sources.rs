@@ -3,7 +3,7 @@
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 #[allow(dead_code)] // mirrors the DB row; not every column is read yet
 pub struct SourceRow {
     pub id: i64,

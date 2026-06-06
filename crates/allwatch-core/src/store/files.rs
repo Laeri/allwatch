@@ -3,7 +3,7 @@
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 #[allow(dead_code)] // mirrors the DB row; not every column is read yet
 pub struct FileRow {
     pub id: i64,
@@ -98,6 +98,26 @@ pub fn list_for_source(conn: &Connection, source_id: i64) -> Result<Vec<FileRow>
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// Look up a file row by its canonical absolute path (across all sources).
+/// Lets non-interactive commands accept a file path instead of a numeric id.
+pub fn find_by_abs_path(conn: &Connection, abs_path: &str) -> Result<Option<FileRow>> {
+    Ok(conn
+        .query_row(
+            "SELECT id, source_id, rel_path, abs_path, deleted FROM files WHERE abs_path = ?1",
+            params![abs_path],
+            |r| {
+                Ok(FileRow {
+                    id: r.get(0)?,
+                    source_id: r.get(1)?,
+                    rel_path: r.get(2)?,
+                    abs_path: r.get(3)?,
+                    deleted: r.get::<_, i64>(4)? != 0,
+                })
+            },
+        )
+        .optional()?)
 }
 
 /// Fetch a single file row by id.

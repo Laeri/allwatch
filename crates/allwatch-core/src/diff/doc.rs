@@ -6,19 +6,19 @@
 //! `StyledText` — so no rendering framework leaks into core.
 
 /// A rendered diff: an ordered list of lines.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct DiffDoc {
     pub lines: Vec<DiffLine>,
 }
 
 /// One visual line of a diff, as a run of styled spans (no trailing newline).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct DiffLine {
     pub spans: Vec<DiffSpan>,
 }
 
 /// A contiguous run of text sharing one style.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct DiffSpan {
     pub text: String,
     pub style: SpanStyle,
@@ -26,7 +26,7 @@ pub struct DiffSpan {
 
 /// Visual attributes for a span. `None` colors mean "use the front-end's default
 /// foreground/background", letting each UI theme unset spans itself.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SpanStyle {
     pub fg: Option<Color>,
     pub bg: Option<Color>,
@@ -38,7 +38,7 @@ pub struct SpanStyle {
 
 /// A color, preserving ANSI semantics so the terminal UI can keep using the
 /// user's palette while the GUI maps everything to concrete RGB.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum Color {
     /// One of the 16 standard ANSI colors (0..=15; 8..=15 are the bright set).
     Ansi16(u8),

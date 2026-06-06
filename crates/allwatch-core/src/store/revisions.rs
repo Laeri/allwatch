@@ -74,10 +74,11 @@ impl NewRevision {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct RevisionRow {
     pub id: i64,
     pub file_id: i64,
+    #[serde(serialize_with = "crate::util::serde_hex::serialize_opt")]
     pub blob_hash: Option<Vec<u8>>,
     pub captured_at: i64,
     pub mode_bits: Option<u32>,
