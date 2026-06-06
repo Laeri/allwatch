@@ -98,6 +98,7 @@ mod tests {
                     text: text.into(),
                     style,
                 }],
+                ..Default::default()
             }],
         }
     }

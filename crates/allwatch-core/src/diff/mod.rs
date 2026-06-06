@@ -4,11 +4,12 @@
 //! own text primitives.
 
 pub mod ansi;
+pub mod compact;
 pub mod difftastic;
 pub mod doc;
 pub mod similar_fallback;
 
-pub use doc::{Color, DiffDoc, DiffLine, DiffSpan, SpanStyle};
+pub use doc::{Color, DiffDoc, DiffLine, DiffSpan, LineKind, SpanStyle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffTool {

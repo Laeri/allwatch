@@ -29,6 +29,7 @@ pub fn parse(bytes: &[u8]) -> DiffDoc {
                 flush(&mut buf, style, &mut line);
                 lines.push(DiffLine {
                     spans: std::mem::take(&mut line),
+                    ..Default::default()
                 });
                 i += 1;
             }
@@ -41,7 +42,10 @@ pub fn parse(bytes: &[u8]) -> DiffDoc {
     }
     flush(&mut buf, style, &mut line);
     if !line.is_empty() {
-        lines.push(DiffLine { spans: line });
+        lines.push(DiffLine {
+            spans: line,
+            ..Default::default()
+        });
     }
     DiffDoc { lines }
 }

@@ -11,10 +11,30 @@ pub struct DiffDoc {
     pub lines: Vec<DiffLine>,
 }
 
+/// How a line participates in the diff. Drives compaction (which keeps changed
+/// lines plus context and elides long unchanged runs) and lets front-ends style
+/// per-line if they wish. Backends classify their own output.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub enum LineKind {
+    /// A line that exists only on the new side.
+    Added,
+    /// A line that exists only on the old side.
+    Removed,
+    /// An unchanged line shown for context.
+    #[default]
+    Context,
+    /// Non-content scaffolding: status messages, per-file headers in an
+    /// aggregate diff, or the "… N unchanged lines …" elision marker. Never
+    /// elided by compaction.
+    Meta,
+}
+
 /// One visual line of a diff, as a run of styled spans (no trailing newline).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct DiffLine {
     pub spans: Vec<DiffSpan>,
+    #[serde(default)]
+    pub kind: LineKind,
 }
 
 /// A contiguous run of text sharing one style.
@@ -57,6 +77,7 @@ impl DiffDoc {
                     text: text.into(),
                     style: SpanStyle::default(),
                 }],
+                kind: LineKind::Meta,
             }],
         }
     }
@@ -70,6 +91,7 @@ impl DiffDoc {
                     text: l.to_string(),
                     style: SpanStyle::default(),
                 }],
+                kind: LineKind::Context,
             })
             .collect();
         DiffDoc { lines }
@@ -84,6 +106,22 @@ impl DiffLine {
     /// The concatenated plain text of this line (styling dropped).
     pub fn text(&self) -> String {
         self.spans.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    /// A dim, single-span [`LineKind::Meta`] line — used for aggregate-diff
+    /// per-file headers and the "… N unchanged lines …" elision marker. Meta
+    /// lines are never dropped by compaction.
+    pub fn meta(text: impl Into<String>) -> DiffLine {
+        DiffLine {
+            spans: vec![DiffSpan {
+                text: text.into(),
+                style: SpanStyle {
+                    dim: true,
+                    ..SpanStyle::default()
+                },
+            }],
+            kind: LineKind::Meta,
+        }
     }
 }
 
@@ -123,6 +161,7 @@ mod tests {
                     style: SpanStyle::default(),
                 },
             ],
+            ..Default::default()
         };
         assert_eq!(line.text(), "foobar");
     }

@@ -391,10 +391,15 @@ fn render_changeset_detail(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn render_diff(f: &mut Frame, area: Rect, app: &App) {
-    let title = if app.session.diff_caption.is_empty() {
-        "Diff".to_string()
+    let mode = if app.session.diff_compact() {
+        format!("  [compact ±{}]", app.session.diff_context())
     } else {
-        format!("Diff  {}", app.session.diff_caption)
+        "  [full]".to_string()
+    };
+    let title = if app.session.diff_caption.is_empty() {
+        format!("Diff{mode}")
+    } else {
+        format!("Diff  {}{mode}", app.session.diff_caption)
     };
     let block = Block::new().title(Span::styled(
         title,
@@ -488,6 +493,8 @@ fn render_help(f: &mut Frame, area: Rect, theme: &Theme) {
         Line::from("  d                 diff marked A ↔ B"),
         Line::from("  D                 diff selected ↔ working file"),
         Line::from("  Ctrl-d / Ctrl-u   scroll diff"),
+        Line::from("  c                 compact / full diff"),
+        Line::from("  + / -             more / less diff context"),
         Line::from("  r                 restore revision / roll back change set"),
         Line::from("  p                 toggle project (cross-file) timeline"),
         Line::from("  L                 label (pin) the current state"),

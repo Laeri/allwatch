@@ -207,6 +207,28 @@ impl App {
             Action::ScrollDiffDown => {
                 self.diff_scroll = (self.diff_scroll + 8).min(self.max_diff_scroll());
             }
+            // Compaction toggling is instant (recompacts the cached full diff),
+            // so refresh the rendered text directly rather than via the debounce.
+            Action::ToggleCompact => {
+                self.session.toggle_compact();
+                self.diff_scroll = 0;
+                self.refresh_diff_text();
+                self.status = if self.session.diff_compact() {
+                    format!("compact diff · {} context lines", self.session.diff_context())
+                } else {
+                    "full diff".into()
+                };
+            }
+            Action::IncContext => {
+                self.session.adjust_context(1);
+                self.refresh_diff_text();
+                self.status = format!("{} context lines", self.session.diff_context());
+            }
+            Action::DecContext => {
+                self.session.adjust_context(-1);
+                self.refresh_diff_text();
+                self.status = format!("{} context lines", self.session.diff_context());
+            }
             // In the project view, `r` rolls back the selected change set; in the
             // file view it restores the selected revision.
             Action::Restore => {

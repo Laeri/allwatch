@@ -26,6 +26,9 @@ pub enum Action {
     Search,
     ScrollDiffUp,
     ScrollDiffDown,
+    ToggleCompact,
+    IncContext,
+    DecContext,
     Cancel,
 }
 
@@ -105,6 +108,9 @@ fn action_from_name(name: &str) -> Option<Action> {
         "search" => Action::Search,
         "scroll_diff_up" => Action::ScrollDiffUp,
         "scroll_diff_down" => Action::ScrollDiffDown,
+        "toggle_compact" => Action::ToggleCompact,
+        "inc_context" => Action::IncContext,
+        "dec_context" => Action::DecContext,
         "cancel" => Action::Cancel,
         _ => return None,
     })
@@ -141,6 +147,10 @@ impl Default for Keymap {
             ("PageUp", Action::ScrollDiffUp),
             ("ctrl+d", Action::ScrollDiffDown),
             ("PageDown", Action::ScrollDiffDown),
+            ("c", Action::ToggleCompact),
+            ("+", Action::IncContext),
+            ("=", Action::IncContext),
+            ("-", Action::DecContext),
             ("Esc", Action::Cancel),
         ];
         let bindings = defaults

@@ -2,7 +2,7 @@
 
 use similar::{ChangeTag, TextDiff};
 
-use super::doc::{Color, DiffDoc, DiffLine, DiffSpan, SpanStyle};
+use super::doc::{Color, DiffDoc, DiffLine, DiffSpan, LineKind, SpanStyle};
 
 /// Produce a unified line diff of two byte buffers as a [`DiffDoc`].
 ///
@@ -15,10 +15,10 @@ pub fn diff(a: &[u8], b: &[u8]) -> DiffDoc {
 
     let mut lines: Vec<DiffLine> = Vec::new();
     for change in diff.iter_all_changes() {
-        let (sign, color) = match change.tag() {
-            ChangeTag::Delete => ("-", Color::Ansi16(1)), // red
-            ChangeTag::Insert => ("+", Color::Ansi16(2)), // green
-            ChangeTag::Equal => (" ", Color::Ansi16(7)),  // gray
+        let (sign, color, kind) = match change.tag() {
+            ChangeTag::Delete => ("-", Color::Ansi16(1), LineKind::Removed), // red
+            ChangeTag::Insert => ("+", Color::Ansi16(2), LineKind::Added),   // green
+            ChangeTag::Equal => (" ", Color::Ansi16(7), LineKind::Context),  // gray
         };
         let style = SpanStyle {
             fg: Some(color),
@@ -43,6 +43,7 @@ pub fn diff(a: &[u8], b: &[u8]) -> DiffDoc {
                 },
                 DiffSpan { text: value, style },
             ],
+            kind,
         });
     }
 

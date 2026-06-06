@@ -111,6 +111,15 @@ pub struct Session {
     diff_width: u16,
     diff_dirty: bool,
     diff_cache: HashMap<DiffKey, DiffDoc>,
+    /// The full (uncompacted) diff for the current selection. The cache stores
+    /// full docs; [`Session::diff_doc`] is derived from this by compaction, so
+    /// toggling compact / context never re-runs the diff engine.
+    diff_doc_full: DiffDoc,
+    /// Whether the diff pane elides unchanged regions (keeping `diff_context`
+    /// lines of context) rather than showing full file content.
+    diff_compact: bool,
+    /// Lines of unchanged context kept around each change in compact mode.
+    diff_context: usize,
     /// The diff for the current selection, recomputed by [`Session::regenerate_diff`].
     pub diff_doc: DiffDoc,
     pub diff_caption: String,
@@ -142,6 +151,9 @@ impl Session {
             diff_width: 80,
             diff_dirty: false,
             diff_cache: HashMap::new(),
+            diff_doc_full: DiffDoc::default(),
+            diff_compact: true,
+            diff_context: 3,
             diff_doc: DiffDoc::default(),
             diff_caption: String::new(),
             last_change_seq: 0,
@@ -437,42 +449,49 @@ impl Session {
     /// selection or marks, honoring the cache and the size cap. Clears the dirty flag.
     pub fn regenerate_diff(&mut self) {
         self.diff_dirty = false;
+        let (full, caption) = self.compute_diff_full();
+        self.diff_caption = caption;
+        self.diff_doc_full = full;
+        self.apply_compaction();
+    }
+
+    /// Compute the full (uncompacted) diff doc and caption for the current
+    /// selection, honoring the cache, the binary check, and the size cap.
+    fn compute_diff_full(&mut self) -> (DiffDoc, String) {
         let width = self.diff_width.max(20);
 
         let (a, b, caption) = match self.resolve_sides() {
             Ok(sides) => sides,
-            Err(msg) => {
-                self.diff_doc = DiffDoc::message(msg);
-                self.diff_caption = String::new();
-                return;
-            }
+            Err(msg) => return (DiffDoc::message(msg), String::new()),
         };
-        self.diff_caption = caption;
 
         // Binary content: show a placeholder rather than diffing bytes as text.
         if self.side_is_binary(a) || self.side_is_binary(b) {
             let size = self.side_size(a).max(self.side_size(b));
-            self.diff_doc = DiffDoc::message(format!(
-                "Binary file ({}) — diff not shown",
-                crate::util::size::format_bytes(size)
-            ));
-            return;
+            return (
+                DiffDoc::message(format!(
+                    "Binary file ({}) — diff not shown",
+                    crate::util::size::format_bytes(size)
+                )),
+                caption,
+            );
         }
 
         let key: DiffKey = (self.side_key(a), self.side_key(b), width);
         if let Some(doc) = self.diff_cache.get(&key) {
-            self.diff_doc = doc.clone();
-            return;
+            return (doc.clone(), caption);
         }
 
         if self.side_size(a) > self.client.diff_max_bytes()
             || self.side_size(b) > self.client.diff_max_bytes()
         {
-            self.diff_doc = DiffDoc::message(format!(
-                "— file too large to diff (limit {}) —",
-                crate::util::size::format_bytes(self.client.diff_max_bytes())
-            ));
-            return;
+            return (
+                DiffDoc::message(format!(
+                    "— file too large to diff (limit {}) —",
+                    crate::util::size::format_bytes(self.client.diff_max_bytes())
+                )),
+                caption,
+            );
         }
 
         let a_bytes = self.side_bytes(a);
@@ -484,7 +503,42 @@ impl Session {
             self.diff_cache.clear();
         }
         self.diff_cache.insert(key, doc.clone());
-        self.diff_doc = doc;
+        (doc, caption)
+    }
+
+    /// Derive [`Session::diff_doc`] from the cached full doc, eliding unchanged
+    /// regions when compact mode is on. Cheap — never touches the cache or the
+    /// diff engine, so toggling compact / context is instant.
+    fn apply_compaction(&mut self) {
+        self.diff_doc = if self.diff_compact {
+            crate::diff::compact::compact(&self.diff_doc_full, self.diff_context)
+        } else {
+            self.diff_doc_full.clone()
+        };
+    }
+
+    /// Toggle between compact (elide unchanged regions) and full file content.
+    pub fn toggle_compact(&mut self) {
+        self.diff_compact = !self.diff_compact;
+        self.apply_compaction();
+    }
+
+    /// Adjust the lines of context kept around changes in compact mode (clamped
+    /// to 0..=99). No-op if unchanged.
+    pub fn adjust_context(&mut self, delta: i32) {
+        let n = (self.diff_context as i32 + delta).clamp(0, 99) as usize;
+        if n != self.diff_context {
+            self.diff_context = n;
+            self.apply_compaction();
+        }
+    }
+
+    pub fn diff_compact(&self) -> bool {
+        self.diff_compact
+    }
+
+    pub fn diff_context(&self) -> usize {
+        self.diff_context
     }
 
     // --- time formatting --------------------------------------------------

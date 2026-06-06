@@ -22,8 +22,9 @@ use allwatch_core::session::{DiffMode, Focus, RestoreTarget, Session};
 
 use super::diff_view;
 use super::keymap::{
-    self, Bottom, Cancel, ConfirmNo, ConfirmYes, DiffMarked, DiffVsCurrent, Down, FocusNext,
-    FocusPrev, Help, MarkA, MarkB, Quit, Refresh, Restore, ScrollDiffDown, ScrollDiffUp, Top, Up,
+    self, Bottom, Cancel, ConfirmNo, ConfirmYes, DecContext, DiffMarked, DiffVsCurrent, Down,
+    FocusNext, FocusPrev, Help, IncContext, MarkA, MarkB, Quit, Refresh, Restore, ScrollDiffDown,
+    ScrollDiffUp, ToggleCompact, Top, Up,
 };
 use super::theme::Theme;
 
@@ -225,6 +226,34 @@ impl AllwatchApp {
         cx.notify();
     }
 
+    // Compaction toggling recompacts the cached full diff — no engine call —
+    // so it is instant and just resets the diff scroll to the top.
+    fn act_toggle_compact(&mut self, _: &ToggleCompact, _: &mut Window, cx: &mut Context<Self>) {
+        self.session.toggle_compact();
+        self.diff_top = 0;
+        self.diff_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.status = if self.session.diff_compact() {
+            format!("compact diff · {} context lines", self.session.diff_context())
+        } else {
+            "full diff".into()
+        };
+        cx.notify();
+    }
+
+    fn act_inc_context(&mut self, _: &IncContext, _: &mut Window, cx: &mut Context<Self>) {
+        self.session.adjust_context(1);
+        self.clamp_diff_top();
+        self.status = format!("{} context lines", self.session.diff_context());
+        cx.notify();
+    }
+
+    fn act_dec_context(&mut self, _: &DecContext, _: &mut Window, cx: &mut Context<Self>) {
+        self.session.adjust_context(-1);
+        self.clamp_diff_top();
+        self.status = format!("{} context lines", self.session.diff_context());
+        cx.notify();
+    }
+
     fn act_restore(&mut self, _: &Restore, _: &mut Window, cx: &mut Context<Self>) {
         match self.session.restore_target() {
             RestoreTarget::Ready(id) => self.mode = Mode::ConfirmRestore(id),
@@ -388,12 +417,18 @@ impl AllwatchApp {
     }
 
     fn diff_pane(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = if self.session.diff_compact() {
+            format!("compact ±{}", self.session.diff_context())
+        } else {
+            "full".to_string()
+        };
         let title = if self.session.diff_caption.is_empty() {
-            format!("diff · {}", self.session.diff_engine_label())
+            format!("diff · {} · {}", mode, self.session.diff_engine_label())
         } else {
             format!(
-                "diff · {} · {}",
+                "diff · {} · {} · {}",
                 self.session.diff_caption,
+                mode,
                 self.session.diff_engine_label()
             )
         };
@@ -504,6 +539,9 @@ impl gpui::Render for AllwatchApp {
             .on_action(cx.listener(Self::act_diff_vs_current))
             .on_action(cx.listener(Self::act_scroll_diff_up))
             .on_action(cx.listener(Self::act_scroll_diff_down))
+            .on_action(cx.listener(Self::act_toggle_compact))
+            .on_action(cx.listener(Self::act_inc_context))
+            .on_action(cx.listener(Self::act_dec_context))
             .on_action(cx.listener(Self::act_restore))
             .on_action(cx.listener(Self::act_refresh))
             .on_action(cx.listener(Self::act_help))
@@ -608,6 +646,8 @@ fn help_body(theme: &Theme) -> gpui::Div {
         "d            diff A ↔ B",
         "D            diff selected ↔ working",
         "Ctrl-d / u   scroll diff",
+        "c            compact / full diff",
+        "+ / -        more / less diff context",
         "r            restore selected revision",
         "R            refresh",
         "? / Esc      close this help",
