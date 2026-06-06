@@ -85,7 +85,7 @@ fn list_state(selected: usize, len: usize) -> ListState {
     s
 }
 
-fn highlight(theme: &Theme, focused: bool) -> (Style, &'static str) {
+pub(crate) fn highlight(theme: &Theme, focused: bool) -> (Style, &'static str) {
     if focused {
         (
             Style::default()
@@ -396,7 +396,7 @@ fn render_status(f: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-fn centered(width: u16, height: u16, area: Rect) -> Rect {
+pub(crate) fn centered(width: u16, height: u16, area: Rect) -> Rect {
     let w = width.min(area.width);
     let h = height.min(area.height);
     let x = area.x + (area.width.saturating_sub(w)) / 2;

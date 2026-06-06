@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod diff_render;
+pub mod init_screen;
 pub mod keymap;
 pub mod render;
 pub mod theme;
