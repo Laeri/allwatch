@@ -157,8 +157,10 @@ fn render_header(f: &mut Frame, area: Rect, app: &App) {
 fn render_sources(f: &mut Frame, area: Rect, app: &App) {
     let focused = app.session.focus == Focus::Sources;
     let items: Vec<ListItem> = app
-        .sources
+        .session
+        .visible_sources
         .iter()
+        .filter_map(|&i| app.session.sources.get(i))
         .map(|s| {
             let marker = if s.is_git_repo { "" } else { "◇ " };
             let line = Line::from(vec![
@@ -169,14 +171,19 @@ fn render_sources(f: &mut Frame, area: Rect, app: &App) {
         })
         .collect();
     let (hl, sym) = highlight(&app.theme, focused);
+    let title = if app.session.source_filter.is_empty() {
+        "Sources".to_string()
+    } else {
+        format!("Sources  /{}", app.session.source_filter)
+    };
     let list = List::new(items)
-        .block(pane_block("Sources", focused, &app.theme, true))
+        .block(pane_block(&title, focused, &app.theme, true))
         .highlight_style(hl)
         .highlight_symbol(sym);
     f.render_stateful_widget(
         list,
         area,
-        &mut list_state(app.session.sel_source, app.session.sources.len()),
+        &mut list_state(app.session.sel_source_pos(), app.session.visible_sources.len()),
     );
 }
 
@@ -415,14 +422,18 @@ fn render_diff(f: &mut Frame, area: Rect, app: &App) {
 
 fn render_status(f: &mut Frame, area: Rect, app: &App) {
     let line = match app.mode {
-        Mode::Search => Line::from(vec![
-            Span::styled(" filter: ", Style::default().fg(app.theme.accent)),
-            Span::styled(
-                app.session.file_filter.clone(),
-                Style::default().fg(app.theme.fg),
-            ),
-            Span::styled("▏", Style::default().fg(app.theme.accent)),
-        ]),
+        Mode::Search => {
+            let (label, query) = if app.session.focus == Focus::Sources {
+                (" filter sources: ", app.session.source_filter.clone())
+            } else {
+                (" filter files: ", app.session.file_filter.clone())
+            };
+            Line::from(vec![
+                Span::styled(label, Style::default().fg(app.theme.accent)),
+                Span::styled(query, Style::default().fg(app.theme.fg)),
+                Span::styled("▏", Style::default().fg(app.theme.accent)),
+            ])
+        }
         Mode::LabelInput => Line::from(vec![
             Span::styled(" label: ", Style::default().fg(app.theme.label)),
             Span::styled(app.label_buf.clone(), Style::default().fg(app.theme.fg)),
@@ -499,7 +510,7 @@ fn render_help(f: &mut Frame, area: Rect, theme: &Theme) {
         Line::from("  p                 toggle project (cross-file) timeline"),
         Line::from("  L                 label (pin) the current state"),
         Line::from("  t                 track (re-include) selected file"),
-        Line::from("  / , R              search files, refresh"),
+        Line::from("  / , R              search sources/files, refresh"),
         Line::from("  ? , Esc            toggle help, cancel"),
         Line::from("  q                 quit"),
     ];

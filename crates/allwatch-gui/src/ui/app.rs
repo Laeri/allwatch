@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{
-    div, prelude::*, px, rgba, AnyElement, Context, FocusHandle, MouseButton, ScrollStrategy,
-    UniformListScrollHandle, Window,
+    div, prelude::*, px, rgba, AnyElement, Context, FocusHandle, KeyDownEvent, MouseButton,
+    ScrollStrategy, UniformListScrollHandle, Window,
 };
 
 use allwatch_core::client::Client;
@@ -24,7 +24,7 @@ use super::diff_view;
 use super::keymap::{
     self, Bottom, Cancel, ConfirmNo, ConfirmYes, DecContext, DiffMarked, DiffVsCurrent, Down,
     FocusNext, FocusPrev, Help, IncContext, MarkA, MarkB, Quit, Refresh, Restore, ScrollDiffDown,
-    ScrollDiffUp, ToggleCompact, Top, Up,
+    ScrollDiffUp, Search, ToggleCompact, Top, Up,
 };
 use super::theme::Theme;
 
@@ -33,6 +33,8 @@ const DIFF_PAGE: usize = 12;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Browse,
+    /// Incrementally filtering the focused list (sources or files) by typed text.
+    Search,
     Help,
     ConfirmRestore(i64),
 }
@@ -269,6 +271,65 @@ impl AllwatchApp {
         cx.notify();
     }
 
+    fn act_search(&mut self, _: &Search, _: &mut Window, cx: &mut Context<Self>) {
+        if self.mode != Mode::Browse {
+            return;
+        }
+        self.mode = Mode::Search;
+        self.status = if self.session.focus == Focus::Sources {
+            "search sources: type to filter, Enter/Esc to finish".into()
+        } else {
+            "search files: type to filter, Enter/Esc to finish".into()
+        };
+        cx.notify();
+    }
+
+    /// While in [`Mode::Search`], capture every keystroke so typed characters
+    /// edit the active filter instead of triggering navigation actions. Runs in
+    /// the capture phase and stops propagation, pre-empting the key bindings.
+    fn on_search_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.mode != Mode::Search {
+            return;
+        }
+        let ks = &ev.keystroke;
+        let on_sources = self.session.focus == Focus::Sources;
+        match ks.key.as_str() {
+            "escape" | "enter" => self.mode = Mode::Browse,
+            "backspace" => {
+                if on_sources {
+                    self.session.pop_source_filter();
+                } else {
+                    self.session.pop_filter();
+                }
+                self.session.regenerate_diff();
+                self.diff_top = 0;
+            }
+            _ => {
+                let typed = (!ks.modifiers.control && !ks.modifiers.platform && !ks.modifiers.function)
+                    .then(|| ks.key_char.as_deref())
+                    .flatten()
+                    .and_then(|s| {
+                        let mut it = s.chars();
+                        match (it.next(), it.next()) {
+                            (Some(c), None) if !c.is_control() => Some(c),
+                            _ => None,
+                        }
+                    });
+                if let Some(c) = typed {
+                    if on_sources {
+                        self.session.push_source_filter(c);
+                    } else {
+                        self.session.push_filter(c);
+                    }
+                    self.session.regenerate_diff();
+                    self.diff_top = 0;
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn act_help(&mut self, _: &Help, _: &mut Window, cx: &mut Context<Self>) {
         self.mode = if self.mode == Mode::Help {
             Mode::Browse
@@ -309,19 +370,20 @@ impl AllwatchApp {
         let active = self.session.focus == Focus::Sources;
         let list = gpui::uniform_list(
             "sources",
-            self.session.sources.len(),
+            self.session.visible_sources.len(),
             cx.processor(|this, range: Range<usize>, _w, cx| {
                 let active = this.session.focus == Focus::Sources;
                 range
-                    .map(|ix| {
-                        let s = &this.session.sources[ix];
+                    .filter_map(|ix| {
+                        let &abs = this.session.visible_sources.get(ix)?;
+                        let s = &this.session.sources[abs];
                         let row = nav_row(
                             s.label.clone(),
-                            ix == this.session.sel_source,
+                            abs == this.session.sel_source,
                             active,
                             &this.theme,
                         );
-                        row.on_mouse_down(
+                        Some(row.on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _ev, _w, cx| {
                                 if this.mode != Mode::Browse {
@@ -330,13 +392,18 @@ impl AllwatchApp {
                                 this.session.select_source(ix);
                                 this.after_click(cx);
                             }),
-                        )
+                        ))
                     })
                     .collect::<Vec<_>>()
             }),
         )
         .h_full();
-        pane_box("sources", active, theme, list)
+        let title = if self.session.source_filter.is_empty() {
+            "sources".to_string()
+        } else {
+            format!("sources  /{}", self.session.source_filter)
+        };
+        pane_box(&title, active, theme, list)
     }
 
     fn files_pane(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -372,7 +439,12 @@ impl AllwatchApp {
         )
         .track_scroll(&self.files_scroll)
         .h_full();
-        pane_box("files", active, theme, list)
+        let title = if self.session.file_filter.is_empty() {
+            "files".to_string()
+        } else {
+            format!("files  /{}", self.session.file_filter)
+        };
+        pane_box(&title, active, theme, list)
     }
 
     fn timeline_pane(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -485,7 +557,7 @@ impl AllwatchApp {
     }
 
     fn status_bar(&self, theme: &Theme) -> impl IntoElement {
-        let hint = "j/k move · Tab pane · a/b mark · d diff A↔B · D diff·working · Ctrl-d/u scroll · r restore · R refresh · ? help · q quit";
+        let hint = "j/k move · Tab pane · a/b mark · d diff A↔B · D diff·working · Ctrl-d/u scroll · c compact · r restore · / search · ? help · q quit";
         let text = if self.status.is_empty() {
             hint.to_string()
         } else {
@@ -501,7 +573,7 @@ impl AllwatchApp {
 
     fn overlay(&self, theme: &Theme) -> Option<AnyElement> {
         match self.mode {
-            Mode::Browse => None,
+            Mode::Browse | Mode::Search => None,
             Mode::Help => Some(modal(theme, help_body(theme)).into_any_element()),
             Mode::ConfirmRestore(_) => Some(
                 modal(
@@ -527,6 +599,8 @@ impl gpui::Render for AllwatchApp {
             .text_size(px(13.))
             .key_context(keymap::CONTEXT)
             .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::on_search_key))
+            .on_action(cx.listener(Self::act_search))
             .on_action(cx.listener(Self::act_up))
             .on_action(cx.listener(Self::act_down))
             .on_action(cx.listener(Self::act_top))
@@ -649,6 +723,7 @@ fn help_body(theme: &Theme) -> gpui::Div {
         "c            compact / full diff",
         "+ / -        more / less diff context",
         "r            restore selected revision",
+        "/            search sources / files",
         "R            refresh",
         "? / Esc      close this help",
         "q            quit",

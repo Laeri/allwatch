@@ -86,6 +86,8 @@ pub struct Session {
     client: Client,
 
     pub sources: Vec<SourceRow>,
+    /// Indices into `sources` matching `source_filter` (all of them when empty).
+    pub visible_sources: Vec<usize>,
     pub files: Vec<FileRow>,
     pub visible_files: Vec<usize>,
     pub revisions: Vec<RevisionRow>,
@@ -102,6 +104,7 @@ pub struct Session {
     pub sel_file: usize,
     pub sel_rev: usize,
 
+    pub source_filter: String,
     pub file_filter: String,
     pub mark_a: Option<Mark>,
     pub mark_b: Option<Mark>,
@@ -132,6 +135,7 @@ impl Session {
         let mut s = Session {
             client,
             sources: Vec::new(),
+            visible_sources: Vec::new(),
             files: Vec::new(),
             visible_files: Vec::new(),
             revisions: Vec::new(),
@@ -144,6 +148,7 @@ impl Session {
             sel_source: 0,
             sel_file: 0,
             sel_rev: 0,
+            source_filter: String::new(),
             file_filter: String::new(),
             mark_a: None,
             mark_b: None,
@@ -177,7 +182,39 @@ impl Session {
     pub fn reload_sources(&mut self) {
         self.sources = sources::list_active(self.client.conn()).unwrap_or_default();
         self.sel_source = self.sel_source.min(self.sources.len().saturating_sub(1));
+        self.apply_source_filter();
         self.reload_files();
+    }
+
+    /// Recompute `visible_sources` from `source_filter` (case-insensitive
+    /// substring over a source's label or path), keeping the selection on a
+    /// visible source. `sel_source` stays an absolute index into `sources`.
+    fn apply_source_filter(&mut self) {
+        let needle = self.source_filter.to_lowercase();
+        self.visible_sources = self
+            .sources
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                needle.is_empty()
+                    || s.label.to_lowercase().contains(&needle)
+                    || s.path.to_lowercase().contains(&needle)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        // Snap the selection onto a visible source if the filter hid it.
+        if !self.visible_sources.contains(&self.sel_source) {
+            self.sel_source = self.visible_sources.first().copied().unwrap_or(0);
+        }
+    }
+
+    /// Position of the current selection within `visible_sources` (for list
+    /// highlighting); 0 when nothing matches.
+    pub fn sel_source_pos(&self) -> usize {
+        self.visible_sources
+            .iter()
+            .position(|&i| i == self.sel_source)
+            .unwrap_or(0)
     }
 
     pub fn reload_files(&mut self) {
@@ -604,9 +641,9 @@ impl Session {
         }
         match self.focus {
             Focus::Sources => {
-                let n = self.sources.len();
-                if n > 0 {
-                    self.sel_source = step(self.sel_source, delta, n);
+                if !self.visible_sources.is_empty() {
+                    let pos = step(self.sel_source_pos(), delta, self.visible_sources.len());
+                    self.sel_source = self.visible_sources[pos];
                     self.reload_files();
                 }
             }
@@ -648,8 +685,12 @@ impl Session {
             return;
         }
         match self.focus {
-            Focus::Sources if !self.sources.is_empty() => {
-                self.sel_source = if top { 0 } else { self.sources.len() - 1 };
+            Focus::Sources if !self.visible_sources.is_empty() => {
+                self.sel_source = if top {
+                    self.visible_sources[0]
+                } else {
+                    self.visible_sources[self.visible_sources.len() - 1]
+                };
                 self.reload_files();
             }
             Focus::Files if !self.visible_files.is_empty() => {
@@ -665,15 +706,16 @@ impl Session {
         }
     }
 
-    /// Focus the sources pane and select a source by absolute index (e.g. from a
-    /// mouse click). Reloads the file/timeline lists if the selection changed.
+    /// Focus the sources pane and select a *visible* source by its position in
+    /// the filtered list (e.g. from a mouse click). Reloads the file/timeline
+    /// lists if the selection changed.
     pub fn select_source(&mut self, ix: usize) {
-        if ix >= self.sources.len() {
+        let Some(&abs) = self.visible_sources.get(ix) else {
             return;
-        }
+        };
         self.focus = Focus::Sources;
-        if ix != self.sel_source {
-            self.sel_source = ix;
+        if abs != self.sel_source {
+            self.sel_source = abs;
             self.reload_files();
         }
     }
@@ -736,6 +778,18 @@ impl Session {
         self.file_filter.pop();
         self.apply_filter();
         self.reload_revisions();
+    }
+
+    pub fn push_source_filter(&mut self, c: char) {
+        self.source_filter.push(c);
+        self.apply_source_filter();
+        self.reload_files();
+    }
+
+    pub fn pop_source_filter(&mut self) {
+        self.source_filter.pop();
+        self.apply_source_filter();
+        self.reload_files();
     }
 
     // --- restore / track --------------------------------------------------
@@ -970,6 +1024,47 @@ mod tests {
         // First file by rel_path is a.txt: 3 edits plus the label's pinned snapshot.
         assert_eq!(sess.selected_file().unwrap().rel_path, "a.txt");
         assert_eq!(sess.revisions.len(), 4);
+    }
+
+    #[test]
+    fn source_filter_narrows_visible_sources_and_keeps_selection_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("h.db");
+        {
+            let mut store = Store::open(&db).unwrap();
+            store
+                .transaction(|c| {
+                    sources::upsert(c, "/tmp/alpha", "alpha", "explicit", true, true, 1)?;
+                    sources::upsert(c, "/tmp/beta", "beta", "explicit", true, true, 1)?;
+                    sources::upsert(c, "/tmp/gamma", "gamma", "explicit", true, true, 1)?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let client = Client::open_readonly(db, engine(), 1 << 20).unwrap();
+        let mut sess = Session::new(client).unwrap();
+        assert_eq!(sess.visible_sources.len(), 3);
+
+        // Filtering by label narrows the visible list (case-insensitive).
+        for ch in "BET".chars() {
+            sess.push_source_filter(ch);
+        }
+        assert_eq!(sess.visible_sources.len(), 1);
+        assert_eq!(sess.current_source().unwrap().label, "beta");
+        assert_eq!(sess.sel_source_pos(), 0);
+
+        // Clearing the filter restores all sources.
+        for _ in 0..3 {
+            sess.pop_source_filter();
+        }
+        assert_eq!(sess.visible_sources.len(), 3);
+
+        // Matching against the path also works.
+        for ch in "gamma".chars() {
+            sess.push_source_filter(ch);
+        }
+        assert_eq!(sess.visible_sources.len(), 1);
+        assert_eq!(sess.current_source().unwrap().label, "gamma");
     }
 
     #[test]

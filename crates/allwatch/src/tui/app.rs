@@ -268,11 +268,16 @@ impl App {
         }
     }
 
-    /// Character input while in Search or LabelInput mode.
+    /// Character input while in Search or LabelInput mode. Search targets the
+    /// sources list when the sources pane is focused, otherwise the files list.
     pub fn on_char(&mut self, c: char) {
         match self.mode {
             Mode::Search => {
-                self.session.push_filter(c);
+                if self.session.focus == Focus::Sources {
+                    self.session.push_source_filter(c);
+                } else {
+                    self.session.push_filter(c);
+                }
                 self.diff_dirty_since = Some(Instant::now());
             }
             Mode::LabelInput => self.label_buf.push(c),
@@ -283,7 +288,11 @@ impl App {
     pub fn on_backspace(&mut self) {
         match self.mode {
             Mode::Search => {
-                self.session.pop_filter();
+                if self.session.focus == Focus::Sources {
+                    self.session.pop_source_filter();
+                } else {
+                    self.session.pop_filter();
+                }
                 self.diff_dirty_since = Some(Instant::now());
             }
             Mode::LabelInput => {
