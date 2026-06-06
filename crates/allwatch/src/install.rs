@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 
 use allwatch_core::paths;
 
@@ -45,7 +45,9 @@ pub fn uninstall() -> Result<()> {
 
 fn launchd_plist_path() -> Result<PathBuf> {
     let home = paths::home_dir().ok_or_else(|| anyhow!("cannot determine home directory"))?;
-    Ok(home.join("Library/LaunchAgents").join(format!("{LABEL}.plist")))
+    Ok(home
+        .join("Library/LaunchAgents")
+        .join(format!("{LABEL}.plist")))
 }
 
 fn install_launchd(exe: &std::path::Path, now: bool) -> Result<()> {
@@ -86,13 +88,20 @@ fn install_launchd(exe: &std::path::Path, now: bool) -> Result<()> {
 
     if now {
         let _ = Command::new("launchctl").arg("unload").arg(&plist).status();
-        let status = Command::new("launchctl").arg("load").arg("-w").arg(&plist).status()?;
+        let status = Command::new("launchctl")
+            .arg("load")
+            .arg("-w")
+            .arg(&plist)
+            .status()?;
         if !status.success() {
             bail!("launchctl load failed");
         }
         println!("daemon loaded via launchd");
     } else {
-        println!("run `launchctl load -w {}` to start at login", plist.display());
+        println!(
+            "run `launchctl load -w {}` to start at login",
+            plist.display()
+        );
     }
     Ok(())
 }
@@ -136,7 +145,9 @@ fn install_systemd(exe: &std::path::Path, now: bool) -> Result<()> {
     std::fs::write(&unit, body)?;
     println!("wrote {}", unit.display());
 
-    let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
+    let _ = Command::new("systemctl")
+        .args(["--user", "daemon-reload"])
+        .status();
     if now {
         let status = Command::new("systemctl")
             .args(["--user", "enable", "--now", "allwatch.service"])
@@ -161,7 +172,9 @@ fn uninstall_systemd() -> Result<()> {
         .status();
     if unit.exists() {
         std::fs::remove_file(&unit)?;
-        let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
+        let _ = Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status();
         println!("removed {}", unit.display());
     } else {
         println!("no systemd unit installed");
@@ -174,14 +187,18 @@ fn uninstall_systemd() -> Result<()> {
 fn install_schtasks(exe: &std::path::Path, now: bool) -> Result<()> {
     let tr = format!("\"{}\" daemon", exe.display());
     let status = Command::new("schtasks")
-        .args(["/Create", "/SC", "ONLOGON", "/TN", "allwatch", "/TR", &tr, "/F"])
+        .args([
+            "/Create", "/SC", "ONLOGON", "/TN", "allwatch", "/TR", &tr, "/F",
+        ])
         .status()?;
     if !status.success() {
         bail!("schtasks /Create failed");
     }
     println!("registered scheduled task `allwatch` (runs at logon)");
     if now {
-        let _ = Command::new("schtasks").args(["/Run", "/TN", "allwatch"]).status();
+        let _ = Command::new("schtasks")
+            .args(["/Run", "/TN", "allwatch"])
+            .status();
         println!("started the daemon task");
     }
     Ok(())

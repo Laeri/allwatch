@@ -10,10 +10,10 @@ pub mod writer;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use tracing::{info, warn};
 
-use allwatch_core::config::{self, resolve::resolve, Config};
+use allwatch_core::config::{self, Config, resolve::resolve};
 use allwatch_core::paths;
 
 /// Best-effort pidfile: removed on drop.
@@ -121,10 +121,10 @@ mod tests {
     use std::fs;
     use std::time::{Duration, Instant};
 
+    use allwatch_core::config::Config;
     use allwatch_core::config::resolve::resolve;
     use allwatch_core::config::schema::WatchEntry;
-    use allwatch_core::config::Config;
-    use allwatch_core::store::{files, revisions, sources, Store};
+    use allwatch_core::store::{Store, files, revisions, sources};
 
     use super::pipeline;
 
@@ -207,7 +207,11 @@ mod tests {
             let revs = revs_of(&db, &root_str, "b.txt")?;
             (!revs.is_empty()).then_some(revs.len())
         });
-        assert_eq!(b_revs, Some(1), "atomic save should yield exactly one revision");
+        assert_eq!(
+            b_revs,
+            Some(1),
+            "atomic save should yield exactly one revision"
+        );
         // The temp file must not have been recorded.
         assert!(revs_of(&db, &root_str, "b.txt.tmp").is_none());
 
@@ -220,7 +224,10 @@ mod tests {
             let revs = revs_of(&db, &root_str, "c.txt")?;
             (!revs.is_empty()).then_some(())
         });
-        assert!(c_recorded.is_some(), "rename should record the new path c.txt");
+        assert!(
+            c_recorded.is_some(),
+            "rename should record the new path c.txt"
+        );
 
         pipeline.shutdown();
     }

@@ -81,8 +81,10 @@ mod tests {
             .unwrap();
         assert_eq!(v, 2);
         // The v2 additions are present and the existing tables/data are intact.
-        conn.query_row("SELECT COUNT(*) FROM change_sets", [], |r| r.get::<_, i64>(0))
-            .unwrap();
+        conn.query_row("SELECT COUNT(*) FROM change_sets", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap();
         assert!(has_column(&conn, "revisions", "change_set_id"));
         assert!(has_column(&conn, "revisions", "old_rel_path"));
         assert!(has_column(&conn, "blobs", "is_binary"));

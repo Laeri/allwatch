@@ -170,7 +170,11 @@ mod tests {
         assert!(repos.contains(&root.join("a")));
         assert!(repos.contains(&root.join("b/c")));
         assert!(!repos.contains(&root.join("a/inner")));
-        assert!(!repos.iter().any(|p| p.starts_with(root.join("node_modules"))));
+        assert!(
+            !repos
+                .iter()
+                .any(|p| p.starts_with(root.join("node_modules")))
+        );
     }
 
     #[test]
@@ -197,7 +201,10 @@ mod tests {
         let repos = find_git_repos_with_progress(root, 6, &[], |p| {
             max_dirs = max_dirs.max(p.dirs_scanned);
             max_repos = max_repos.max(p.repos_found);
-            assert!(p.current.exists(), "current dir should exist while scanning");
+            assert!(
+                p.current.exists(),
+                "current dir should exist while scanning"
+            );
         })
         .unwrap();
         assert_eq!(repos.len(), 2);

@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use globset::GlobSet;
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use allwatch_core::discover;
 
@@ -204,9 +204,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = &dunce::canonicalize(tmp.path()).unwrap();
         let f = filter(root, true, &[]);
-        assert_eq!(f.decide(&root.join(".git/config")), Decision::Reject(Reject::GitInternal));
+        assert_eq!(
+            f.decide(&root.join(".git/config")),
+            Decision::Reject(Reject::GitInternal)
+        );
         write(&root.join("file.txt~"), "x");
-        assert_eq!(f.decide(&root.join("file.txt~")), Decision::Reject(Reject::EditorTemp));
+        assert_eq!(
+            f.decide(&root.join("file.txt~")),
+            Decision::Reject(Reject::EditorTemp)
+        );
     }
 
     #[test]
@@ -215,9 +221,15 @@ mod tests {
         let root = &dunce::canonicalize(tmp.path()).unwrap();
         let f = RepoFilter::new(root.to_path_buf(), true, 4, &[]).unwrap();
         write(&root.join("big.txt"), "way too long");
-        assert_eq!(f.decide(&root.join("big.txt")), Decision::Reject(Reject::TooLarge));
+        assert_eq!(
+            f.decide(&root.join("big.txt")),
+            Decision::Reject(Reject::TooLarge)
+        );
         fs::create_dir_all(root.join("sub")).unwrap();
-        assert_eq!(f.decide(&root.join("sub")), Decision::Reject(Reject::Directory));
+        assert_eq!(
+            f.decide(&root.join("sub")),
+            Decision::Reject(Reject::Directory)
+        );
     }
 
     #[test]
@@ -230,8 +242,14 @@ mod tests {
         write(&root.join("keep.rs"), "code");
 
         let f = filter(root, true, &[]);
-        assert_eq!(f.decide(&root.join("app.log")), Decision::Reject(Reject::Gitignored));
-        assert_eq!(f.decide(&root.join("secret.txt")), Decision::Reject(Reject::Gitignored));
+        assert_eq!(
+            f.decide(&root.join("app.log")),
+            Decision::Reject(Reject::Gitignored)
+        );
+        assert_eq!(
+            f.decide(&root.join("secret.txt")),
+            Decision::Reject(Reject::Gitignored)
+        );
         assert!(f.decide(&root.join("keep.rs")).is_keep());
 
         // Override re-includes secret.txt.
@@ -271,7 +289,10 @@ mod tests {
         write(&root.join("sub/ignored.txt"), "x");
         write(&root.join("ignored.txt"), "y"); // not ignored at root level
         let f = filter(root, true, &[]);
-        assert_eq!(f.decide(&root.join("sub/ignored.txt")), Decision::Reject(Reject::Gitignored));
+        assert_eq!(
+            f.decide(&root.join("sub/ignored.txt")),
+            Decision::Reject(Reject::Gitignored)
+        );
         assert!(f.decide(&root.join("ignored.txt")).is_keep());
     }
 }

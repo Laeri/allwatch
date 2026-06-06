@@ -1,10 +1,10 @@
 //! Drawing the three-pane layout + diff pane, status bar, and modals.
 
+use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
-use ratatui::Frame;
 
 use allwatch_core::session::TimelineScope;
 use allwatch_core::util::size::format_bytes;
@@ -20,13 +20,21 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)])
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
         .split(area);
     let (header, body, status) = (rows[0], rows[1], rows[2]);
 
     let cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(26), Constraint::Length(34), Constraint::Min(24)])
+        .constraints([
+            Constraint::Length(26),
+            Constraint::Length(34),
+            Constraint::Min(24),
+        ])
         .split(body);
     let (left, mid, right) = (cols[0], cols[1], cols[2]);
 
@@ -36,7 +44,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         .split(mid);
 
     // Keep the diff sized to the pane (restages on width change; one row is the title).
-    app.ensure_diff_geometry(right.width.saturating_sub(1), right.height.saturating_sub(1));
+    app.ensure_diff_geometry(
+        right.width.saturating_sub(1),
+        right.height.saturating_sub(1),
+    );
 
     render_header(f, header, app);
     match app.session.scope {
@@ -64,7 +75,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
 fn pane_block<'a>(title: &'a str, focused: bool, theme: &Theme, right_border: bool) -> Block<'a> {
     let title_style = if focused {
-        Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.muted)
     };
@@ -105,7 +118,12 @@ fn render_header(f: &mut Frame, area: Rect, app: &App) {
         .map(|s| s.path.clone())
         .unwrap_or_else(|| "no sources".into());
     let mut left_spans = vec![
-        Span::styled(" allwatch", Style::default().fg(app.theme.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " allwatch",
+            Style::default()
+                .fg(app.theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled("  ·  ", Style::default().fg(app.theme.muted)),
         Span::styled(src, Style::default().fg(app.theme.fg)),
     ];
@@ -130,7 +148,10 @@ fn render_header(f: &mut Frame, area: Rect, app: &App) {
         .constraints([Constraint::Min(0), Constraint::Length(34)])
         .split(area);
     f.render_widget(Paragraph::new(left), halves[0]);
-    f.render_widget(Paragraph::new(right).alignment(ratatui::layout::Alignment::Right), halves[1]);
+    f.render_widget(
+        Paragraph::new(right).alignment(ratatui::layout::Alignment::Right),
+        halves[1],
+    );
 }
 
 fn render_sources(f: &mut Frame, area: Rect, app: &App) {
@@ -152,7 +173,11 @@ fn render_sources(f: &mut Frame, area: Rect, app: &App) {
         .block(pane_block("Sources", focused, &app.theme, true))
         .highlight_style(hl)
         .highlight_symbol(sym);
-    f.render_stateful_widget(list, area, &mut list_state(app.session.sel_source, app.session.sources.len()));
+    f.render_stateful_widget(
+        list,
+        area,
+        &mut list_state(app.session.sel_source, app.session.sources.len()),
+    );
 }
 
 fn render_files(f: &mut Frame, area: Rect, app: &App) {
@@ -163,7 +188,9 @@ fn render_files(f: &mut Frame, area: Rect, app: &App) {
         .filter_map(|&i| app.session.files.get(i))
         .map(|file| {
             let style = if file.deleted {
-                Style::default().fg(app.theme.muted).add_modifier(Modifier::DIM)
+                Style::default()
+                    .fg(app.theme.muted)
+                    .add_modifier(Modifier::DIM)
             } else {
                 Style::default().fg(app.theme.fg)
             };
@@ -180,15 +207,29 @@ fn render_files(f: &mut Frame, area: Rect, app: &App) {
         .block(pane_block(&title, focused, &app.theme, true))
         .highlight_style(hl)
         .highlight_symbol(sym);
-    f.render_stateful_widget(list, area, &mut list_state(app.session.sel_file, app.session.visible_files.len()));
+    f.render_stateful_widget(
+        list,
+        area,
+        &mut list_state(app.session.sel_file, app.session.visible_files.len()),
+    );
 }
 
 fn mark_badge(app: &App, rev_id: i64) -> Option<Span<'static>> {
     let is = |m: &Option<Mark>| matches!(m, Some(Mark::Rev(id)) if *id == rev_id);
     if is(&app.session.mark_a) {
-        Some(Span::styled(" A", Style::default().fg(app.theme.marked_a).add_modifier(Modifier::BOLD)))
+        Some(Span::styled(
+            " A",
+            Style::default()
+                .fg(app.theme.marked_a)
+                .add_modifier(Modifier::BOLD),
+        ))
     } else if is(&app.session.mark_b) {
-        Some(Span::styled(" B", Style::default().fg(app.theme.marked_b).add_modifier(Modifier::BOLD)))
+        Some(Span::styled(
+            " B",
+            Style::default()
+                .fg(app.theme.marked_b)
+                .add_modifier(Modifier::BOLD),
+        ))
     } else {
         None
     }
@@ -211,7 +252,10 @@ fn render_timeline(f: &mut Frame, area: Rect, app: &App) {
                 format_bytes(rev.size_orig as u64)
             };
             let mut spans = vec![
-                Span::styled(format!("{:<9}", app.rel_time(rev.captured_at)), Style::default().fg(app.theme.fg)),
+                Span::styled(
+                    format!("{:<9}", app.rel_time(rev.captured_at)),
+                    Style::default().fg(app.theme.fg),
+                ),
                 Span::styled(format!("{:<7}", rev.event_kind), kind_style),
                 Span::styled(size, Style::default().fg(app.theme.muted)),
             ];
@@ -226,7 +270,11 @@ fn render_timeline(f: &mut Frame, area: Rect, app: &App) {
         .block(pane_block("Timeline", focused, &app.theme, true))
         .highlight_style(hl)
         .highlight_symbol(sym);
-    f.render_stateful_widget(list, area, &mut list_state(app.session.sel_rev, app.session.revisions.len()));
+    f.render_stateful_widget(
+        list,
+        area,
+        &mut list_state(app.session.sel_rev, app.session.revisions.len()),
+    );
 }
 
 fn render_changesets(f: &mut Frame, area: Rect, app: &App) {
@@ -237,7 +285,9 @@ fn render_changesets(f: &mut Frame, area: Rect, app: &App) {
         .iter()
         .map(|cs| {
             let label_style = if cs.is_label() {
-                Style::default().fg(app.theme.label).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(app.theme.label)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(app.theme.fg)
             };
@@ -348,7 +398,9 @@ fn render_diff(f: &mut Frame, area: Rect, app: &App) {
     };
     let block = Block::new().title(Span::styled(
         title,
-        Style::default().fg(app.theme.accent).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(app.theme.accent)
+            .add_modifier(Modifier::BOLD),
     ));
     let para = Paragraph::new(app.diff_text.clone())
         .block(block)
@@ -360,7 +412,10 @@ fn render_status(f: &mut Frame, area: Rect, app: &App) {
     let line = match app.mode {
         Mode::Search => Line::from(vec![
             Span::styled(" filter: ", Style::default().fg(app.theme.accent)),
-            Span::styled(app.session.file_filter.clone(), Style::default().fg(app.theme.fg)),
+            Span::styled(
+                app.session.file_filter.clone(),
+                Style::default().fg(app.theme.fg),
+            ),
             Span::styled("▏", Style::default().fg(app.theme.accent)),
         ]),
         Mode::LabelInput => Line::from(vec![
@@ -383,9 +438,15 @@ fn render_status(f: &mut Frame, area: Rect, app: &App) {
             }
             if !app.status.is_empty() {
                 if app.show_help_bar {
-                    spans.push(Span::styled("  —  ", Style::default().fg(app.theme.separator)));
+                    spans.push(Span::styled(
+                        "  —  ",
+                        Style::default().fg(app.theme.separator),
+                    ));
                 }
-                spans.push(Span::styled(app.status.clone(), Style::default().fg(app.theme.fg)));
+                spans.push(Span::styled(
+                    app.status.clone(),
+                    Style::default().fg(app.theme.fg),
+                ));
             }
             Line::from(spans)
         }
@@ -401,14 +462,24 @@ pub(crate) fn centered(width: u16, height: u16, area: Rect) -> Rect {
     let h = height.min(area.height);
     let x = area.x + (area.width.saturating_sub(w)) / 2;
     let y = area.y + (area.height.saturating_sub(h)) / 2;
-    Rect { x, y, width: w, height: h }
+    Rect {
+        x,
+        y,
+        width: w,
+        height: h,
+    }
 }
 
 fn render_help(f: &mut Frame, area: Rect, theme: &Theme) {
     let rect = centered(60, 20, area);
     f.render_widget(Clear, rect);
     let lines = vec![
-        Line::from(Span::styled("allwatch — keys", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled(
+            "allwatch — keys",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )),
         Line::from(""),
         Line::from("  Tab / Shift-Tab   cycle panes"),
         Line::from("  j / k, ↑ / ↓      move selection"),
@@ -430,7 +501,9 @@ fn render_help(f: &mut Frame, area: Rect, theme: &Theme) {
         .border_style(Style::default().fg(theme.accent))
         .style(Style::default().bg(theme.status_bg));
     f.render_widget(
-        Paragraph::new(lines).block(block).style(Style::default().fg(theme.fg)),
+        Paragraph::new(lines)
+            .block(block)
+            .style(Style::default().fg(theme.fg)),
         rect,
     );
 }
@@ -439,10 +512,12 @@ fn render_confirm(f: &mut Frame, area: Rect, app: &App) {
     // Describe the revision captured when the prompt opened, not the (possibly
     // refreshed) current selection.
     let rev = match app.mode {
-        Mode::ConfirmRestore(id) => match app.revision_by_id(id).or_else(|| app.selected_revision()) {
-            Some(r) => r,
-            None => return,
-        },
+        Mode::ConfirmRestore(id) => {
+            match app.revision_by_id(id).or_else(|| app.selected_revision()) {
+                Some(r) => r,
+                None => return,
+            }
+        }
         _ => return,
     };
     let target = app
@@ -454,10 +529,16 @@ fn render_confirm(f: &mut Frame, area: Rect, app: &App) {
     let lines = vec![
         Line::from(Span::styled(
             "Restore revision?",
-            Style::default().fg(app.theme.accent).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(app.theme.accent)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from(format!("  {}  @  {}", target, app.abs_time(rev.captured_at))),
+        Line::from(format!(
+            "  {}  @  {}",
+            target,
+            app.abs_time(rev.captured_at)
+        )),
         Line::from(""),
         Line::from(Span::styled(
             "  y = restore    n / Esc = cancel",
@@ -469,7 +550,9 @@ fn render_confirm(f: &mut Frame, area: Rect, app: &App) {
         .border_style(Style::default().fg(app.theme.marked_a))
         .style(Style::default().bg(app.theme.status_bg));
     f.render_widget(
-        Paragraph::new(lines).block(block).style(Style::default().fg(app.theme.fg)),
+        Paragraph::new(lines)
+            .block(block)
+            .style(Style::default().fg(app.theme.fg)),
         rect,
     );
 }
@@ -493,7 +576,9 @@ fn render_confirm_revert(f: &mut Frame, area: Rect, app: &App) {
     let lines = vec![
         Line::from(Span::styled(
             "Roll back to this change set?",
-            Style::default().fg(app.theme.accent).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(app.theme.accent)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from(format!(
@@ -517,7 +602,9 @@ fn render_confirm_revert(f: &mut Frame, area: Rect, app: &App) {
         .border_style(Style::default().fg(app.theme.marked_b))
         .style(Style::default().bg(app.theme.status_bg));
     f.render_widget(
-        Paragraph::new(lines).block(block).style(Style::default().fg(app.theme.fg)),
+        Paragraph::new(lines)
+            .block(block)
+            .style(Style::default().fg(app.theme.fg)),
         rect,
     );
 }

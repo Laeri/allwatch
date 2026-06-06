@@ -138,13 +138,19 @@ mod tests {
 
     #[test]
     fn unknown_var_left_intact() {
-        assert_eq!(expand_env("$DEFINITELY_NOT_SET_123"), "$DEFINITELY_NOT_SET_123");
+        assert_eq!(
+            expand_env("$DEFINITELY_NOT_SET_123"),
+            "$DEFINITELY_NOT_SET_123"
+        );
     }
 
     #[test]
     fn preserves_non_ascii_paths() {
         // Multi-byte UTF-8 must survive verbatim.
-        assert_eq!(expand_env("/Users/José/café/файл.txt"), "/Users/José/café/файл.txt");
+        assert_eq!(
+            expand_env("/Users/José/café/файл.txt"),
+            "/Users/José/café/файл.txt"
+        );
         // SAFETY: single-threaded test setup.
         unsafe { std::env::set_var("ALLWATCH_NONASCII", "/tmp/José") };
         assert_eq!(expand_env("$ALLWATCH_NONASCII/café"), "/tmp/José/café");

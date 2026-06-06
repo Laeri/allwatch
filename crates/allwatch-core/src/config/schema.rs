@@ -121,7 +121,10 @@ pub struct GitignoreConfig {
 
 impl Default for GitignoreConfig {
     fn default() -> Self {
-        Self { respect: true, track_overrides: Vec::new() }
+        Self {
+            respect: true,
+            track_overrides: Vec::new(),
+        }
     }
 }
 

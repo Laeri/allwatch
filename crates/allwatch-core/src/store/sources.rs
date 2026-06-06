@@ -1,7 +1,7 @@
 //! `watch_sources` table operations.
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[allow(dead_code)] // mirrors the DB row; not every column is read yet

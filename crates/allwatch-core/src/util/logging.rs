@@ -25,7 +25,11 @@ pub fn init_cli(level: LogLevel) {
 /// Initialize logging for the daemon. In the foreground, logs go to stderr (and
 /// no log file is created); otherwise to a rolling file in `log_dir`, returning a
 /// [`WorkerGuard`] that must be kept alive to flush the non-blocking writer.
-pub fn init_daemon(level: LogLevel, log_dir: &Path, foreground: bool) -> Result<Option<WorkerGuard>> {
+pub fn init_daemon(
+    level: LogLevel,
+    log_dir: &Path,
+    foreground: bool,
+) -> Result<Option<WorkerGuard>> {
     let builder = tracing_subscriber::fmt()
         .with_env_filter(filter(level))
         .with_ansi(foreground)

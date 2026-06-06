@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use super::ansi;
 use super::doc::DiffDoc;

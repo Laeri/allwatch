@@ -113,11 +113,7 @@ impl Theme {
                     colors: BTreeMap<String, String>,
                 }
                 if let Ok(tf) = toml::from_str::<ThemeFile>(&raw) {
-                    let base = tf
-                        .name
-                        .as_deref()
-                        .map(Theme::by_name)
-                        .unwrap_or(base);
+                    let base = tf.name.as_deref().map(Theme::by_name).unwrap_or(base);
                     return base.apply_overrides(&tf.colors);
                 }
             }

@@ -7,10 +7,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use crate::store::revisions::{self, EventKind, NewRevision};
-use crate::store::{blobs, change_sets, files, meta, sources, Store};
+use crate::store::{Store, blobs, change_sets, files, meta, sources};
 use crate::util;
 
 const RESTORE_ZSTD_LEVEL: i32 = 9;
@@ -91,8 +91,9 @@ pub fn restore_revision(
 
     let rev = revisions::get(store.conn(), revision_id)?
         .ok_or_else(|| anyhow!("revision {revision_id} not found"))?;
-    let content = revisions::content(store.conn(), revision_id)?
-        .ok_or_else(|| anyhow!("revision {revision_id} is a deletion marker; nothing to restore"))?;
+    let content = revisions::content(store.conn(), revision_id)?.ok_or_else(|| {
+        anyhow!("revision {revision_id} is a deletion marker; nothing to restore")
+    })?;
     let file = files::get(store.conn(), rev.file_id)?
         .ok_or_else(|| anyhow!("file for revision {revision_id} no longer tracked"))?;
 
@@ -212,7 +213,10 @@ pub fn restore_changeset(db_path: &Path, change_set_id: i64) -> Result<RollbackR
             // matches the file's latest revision (the steady-state case).
             match std::fs::read(abs).ok() {
                 Some(bytes) => {
-                    revisions::insert_forced(c, &content_revision(*file_id, &bytes, None, now, Some(undo)))?;
+                    revisions::insert_forced(
+                        c,
+                        &content_revision(*file_id, &bytes, None, now, Some(undo)),
+                    )?;
                 }
                 None => {
                     revisions::insert_forced(c, &deletion_revision(*file_id, now, Some(undo)))?;
@@ -282,10 +286,12 @@ mod tests {
                 .transaction(|c| {
                     let sid = sources::upsert(c, "/r", "r", "explicit", false, true, 1)?;
                     let fid = files::upsert(c, sid, "a.txt", &file.to_string_lossy(), 1)?;
-                    let old = match revisions::insert(c, &content_revision(fid, b"old", None, 10, None))? {
-                        Outcome::Inserted(id) => id,
-                        Outcome::Skipped => panic!("expected insert"),
-                    };
+                    let old =
+                        match revisions::insert(c, &content_revision(fid, b"old", None, 10, None))?
+                        {
+                            Outcome::Inserted(id) => id,
+                            Outcome::Skipped => panic!("expected insert"),
+                        };
                     revisions::insert(c, &content_revision(fid, b"new", None, 20, None))?;
                     Ok(old)
                 })
@@ -304,7 +310,9 @@ mod tests {
         let fid = files::find_id(store.conn(), 1, "a.txt").unwrap().unwrap();
         let revs = revisions::list_for_file(store.conn(), fid).unwrap();
         assert_eq!(revs[0].event_kind, EventKind::Modify.as_str());
-        let latest = revisions::content(store.conn(), revs[0].id).unwrap().unwrap();
+        let latest = revisions::content(store.conn(), revs[0].id)
+            .unwrap()
+            .unwrap();
         assert_eq!(latest, b"old");
     }
 
@@ -320,7 +328,15 @@ mod tests {
             let mut store = Store::open(&db).unwrap();
             store
                 .transaction(|c| {
-                    let sid = sources::upsert(c, dir.path().to_str().unwrap(), "r", "explicit", false, true, 1)?;
+                    let sid = sources::upsert(
+                        c,
+                        dir.path().to_str().unwrap(),
+                        "r",
+                        "explicit",
+                        false,
+                        true,
+                        1,
+                    )?;
                     let fid = files::upsert(c, sid, "a.txt", &file.to_string_lossy(), 1)?;
                     let cs = change_sets::open_auto(c, 10)?;
                     revisions::insert(c, &content_revision(fid, b"v1", None, 10, Some(cs)))?;
@@ -354,7 +370,15 @@ mod tests {
             let mut store = Store::open(&db).unwrap();
             store
                 .transaction(|c| {
-                    let sid = sources::upsert(c, dir.path().to_str().unwrap(), "r", "explicit", false, true, 1)?;
+                    let sid = sources::upsert(
+                        c,
+                        dir.path().to_str().unwrap(),
+                        "r",
+                        "explicit",
+                        false,
+                        true,
+                        1,
+                    )?;
                     let fid = files::upsert(c, sid, "a.txt", &a.to_string_lossy(), 1)?;
                     revisions::insert(c, &content_revision(fid, b"A", None, 10, None))?;
                     change_sets::insert_label(c, "snap", 11)
@@ -369,7 +393,9 @@ mod tests {
             let mut store = Store::open(&db).unwrap();
             store
                 .transaction(|c| {
-                    let sid = sources::find_by_path(c, dir.path().to_str().unwrap())?.unwrap().id;
+                    let sid = sources::find_by_path(c, dir.path().to_str().unwrap())?
+                        .unwrap()
+                        .id;
                     let fid = files::upsert(c, sid, "b.txt", &b.to_string_lossy(), 12)?;
                     revisions::insert(c, &content_revision(fid, b"B", None, 12, None))?;
                     Ok(())
@@ -379,7 +405,10 @@ mod tests {
 
         let report = restore_changeset(&db, label).unwrap();
         assert_eq!(std::fs::read(&a).unwrap(), b"A");
-        assert!(!b.exists(), "file created after the label is removed on rollback");
+        assert!(
+            !b.exists(),
+            "file created after the label is removed on rollback"
+        );
         assert!(report.deleted.iter().any(|p| p == &b));
 
         // And recreated when the rollback is undone.

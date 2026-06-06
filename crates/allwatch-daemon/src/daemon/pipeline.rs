@@ -7,13 +7,13 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::Result;
-use crossbeam_channel::{bounded, Sender};
+use crossbeam_channel::{Sender, bounded};
 use ignore::WalkBuilder;
 use tracing::info;
 
-use allwatch_core::config::resolve::ResolvedRoot;
 use allwatch_core::config::Config;
-use allwatch_core::store::{overrides, sources, Store};
+use allwatch_core::config::resolve::ResolvedRoot;
+use allwatch_core::store::{Store, overrides, sources};
 use allwatch_core::{discover, util};
 
 use super::filter::{Decision, RepoFilter};
@@ -87,7 +87,12 @@ fn build_routes(
     let mut routes = Vec::with_capacity(sources.len());
     for (id, root) in sources {
         let globs = overrides.get(id).cloned().unwrap_or_default();
-        let filter = RepoFilter::new(root.path.clone(), root.respect_gitignore, max_file_size, &globs)?;
+        let filter = RepoFilter::new(
+            root.path.clone(),
+            root.respect_gitignore,
+            max_file_size,
+            &globs,
+        )?;
         routes.push((*id, filter));
     }
     routes.sort_by_key(|(_, f)| std::cmp::Reverse(f.root().components().count()));
@@ -175,7 +180,15 @@ pub fn spawn(cfg: &Config, db_path: &Path, roots: Vec<ResolvedRoot>) -> Result<P
 
     // Writer thread (owns the rw connection).
     handles.push(std::thread::spawn(move || {
-        if let Err(e) = writer::run(store, db_rx, zstd_level, batch_max, flush, changeset_gap, gc_params) {
+        if let Err(e) = writer::run(
+            store,
+            db_rx,
+            zstd_level,
+            batch_max,
+            flush,
+            changeset_gap,
+            gc_params,
+        ) {
             tracing::error!("writer thread failed: {e:#}");
         }
     }));
@@ -312,9 +325,15 @@ mod tests {
         let routes = build_routes(&sources, &HashMap::new(), 1 << 20).unwrap();
 
         // A file in the nested root routes there (longest-first wins).
-        assert_eq!(route(&routes, &inner.join("a.txt")), Some((2, "a.txt".into())));
+        assert_eq!(
+            route(&routes, &inner.join("a.txt")),
+            Some((2, "a.txt".into()))
+        );
         // A file only under the outer root routes to it.
-        assert_eq!(route(&routes, &outer.join("b.txt")), Some((1, "b.txt".into())));
+        assert_eq!(
+            route(&routes, &outer.join("b.txt")),
+            Some((1, "b.txt".into()))
+        );
         // A rejected path (git internals) does not route.
         assert!(route(&routes, &outer.join(".git/config")).is_none());
         // A path under no root does not route.

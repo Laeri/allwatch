@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use crossbeam_channel::{select, unbounded, Receiver};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyEvent, KeyModifiers};
+use crossbeam_channel::{Receiver, select, unbounded};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
-use ratatui::Frame;
 
 use allwatch_core::discover::{self, ScanProgress};
 
@@ -25,14 +25,21 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 pub enum InitOutcome {
     /// User confirmed. `repos` is every discovered repo; `ignored` is the subset
     /// they toggled off (to be written to `discover.except`).
-    Confirmed { repos: Vec<PathBuf>, ignored: Vec<PathBuf> },
+    Confirmed {
+        repos: Vec<PathBuf>,
+        ignored: Vec<PathBuf>,
+    },
     /// User cancelled (esc/q/ctrl-c), or the scan found nothing.
     Cancelled,
 }
 
 /// Messages from the background scan thread to the UI loop.
 enum ScanMsg {
-    Progress { dirs_scanned: usize, repos_found: usize, current: String },
+    Progress {
+        dirs_scanned: usize,
+        repos_found: usize,
+        current: String,
+    },
     Done(Vec<PathBuf>),
     Failed(String),
 }
@@ -96,8 +103,8 @@ fn scan_phase(
                 // Throttle to ~60ms so a large tree doesn't flood the channel;
                 // the final count is always conveyed by `Done`.
                 let now = Instant::now();
-                let due = last_emit
-                    .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(60));
+                let due =
+                    last_emit.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(60));
                 if due {
                     last_emit = Some(now);
                     let _ = scan_tx.send(ScanMsg::Progress {

@@ -290,7 +290,10 @@ mod tests {
         };
         assert!(matches!(
             ingest(item, 9, 1 << 20),
-            Some(Ingested::Content { is_binary: true, .. })
+            Some(Ingested::Content {
+                is_binary: true,
+                ..
+            })
         ));
     }
 
@@ -320,7 +323,10 @@ mod tests {
         };
         match ingest(item, 9, 1 << 20).unwrap() {
             Ingested::Rename {
-                from_rel, to_rel, hash, ..
+                from_rel,
+                to_rel,
+                hash,
+                ..
             } => {
                 assert_eq!(from_rel, "old.txt");
                 assert_eq!(to_rel, "new.txt");

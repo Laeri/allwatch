@@ -1,6 +1,6 @@
 //! Human-friendly size and duration parsing/formatting.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 
 /// Parse a size string like `"2 GiB"`, `"5 MiB"`, or `"1024"` into bytes.
 /// Binary units (1 KiB = 1024 bytes) are used.

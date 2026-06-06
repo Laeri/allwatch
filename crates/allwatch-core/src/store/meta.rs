@@ -1,7 +1,7 @@
 //! `meta` key/value table and DB size helpers.
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 pub const CHANGE_SEQ: &str = "change_seq";
 pub const LAST_GC_AT: &str = "last_gc_at";

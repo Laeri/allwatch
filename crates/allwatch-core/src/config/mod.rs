@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use toml_edit::{value, Array, ArrayOfTables, DocumentMut, Item, Table};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 pub use schema::Config;
 
@@ -37,10 +37,10 @@ pub fn load(path: &Path) -> Result<Config> {
     if !path.exists() {
         return Ok(Config::default());
     }
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("reading config {}", path.display()))?;
-    let cfg: Config = toml::from_str(&raw)
-        .with_context(|| format!("parsing config {}", path.display()))?;
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("reading config {}", path.display()))?;
+    let cfg: Config =
+        toml::from_str(&raw).with_context(|| format!("parsing config {}", path.display()))?;
     Ok(cfg)
 }
 
@@ -142,8 +142,7 @@ pub fn init_file(path: &Path) -> Result<bool> {
         return Ok(false);
     }
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
     fs::write(path, DEFAULT_CONFIG_TOML)
         .with_context(|| format!("writing config {}", path.display()))?;
@@ -190,7 +189,10 @@ mod tests {
         let path = dir.path().join("config.toml");
         assert!(init_file(&path).unwrap(), "first call creates the file");
         assert!(path.exists());
-        assert!(!init_file(&path).unwrap(), "an existing file is left untouched");
+        assert!(
+            !init_file(&path).unwrap(),
+            "an existing file is left untouched"
+        );
         // What it wrote must parse back as a Config.
         load(&path).unwrap();
     }

@@ -4,11 +4,11 @@
 //! content (non-deletion) revision, so every known file remains restorable.
 
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 
 use crate::config::Config;
 
-use super::{blobs, change_sets, meta, Store};
+use super::{Store, blobs, change_sets, meta};
 
 /// Revision ids that must never be evicted: the newest revision and newest
 /// content revision per file (so every file stays restorable), plus every
@@ -60,9 +60,7 @@ pub struct GcStats {
 
 /// Delete revisions older than `cutoff`, preserving the per-file floor.
 fn delete_old(conn: &Connection, cutoff: i64) -> Result<usize> {
-    let sql = format!(
-        "DELETE FROM revisions WHERE captured_at < ?1 AND id NOT IN ({FLOOR})"
-    );
+    let sql = format!("DELETE FROM revisions WHERE captured_at < ?1 AND id NOT IN ({FLOOR})");
     Ok(conn.execute(&sql, params![cutoff])?)
 }
 
@@ -221,7 +219,10 @@ mod tests {
         let (mut store, fid) = seed(4);
         let stats = run(&mut store, &never_vacuum(10_000)).unwrap();
         assert_eq!(stats.revisions_deleted, 0);
-        assert_eq!(revisions::list_for_file(store.conn(), fid).unwrap().len(), 4);
+        assert_eq!(
+            revisions::list_for_file(store.conn(), fid).unwrap().len(),
+            4
+        );
     }
 
     #[test]
@@ -241,15 +242,26 @@ mod tests {
         let a = blobs::hash(b"A");
         let before: i64 = store
             .conn()
-            .query_row("SELECT refcount FROM blobs WHERE hash=?1", [a.as_bytes().as_slice()], |r| r.get(0))
+            .query_row(
+                "SELECT refcount FROM blobs WHERE hash=?1",
+                [a.as_bytes().as_slice()],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(before, 2);
         // Evict everything but the floor (newest = the second A at t=3, plus newest content same).
-        let opts = GcOptions { max_total_bytes: 1, ..never_vacuum(10_000) };
+        let opts = GcOptions {
+            max_total_bytes: 1,
+            ..never_vacuum(10_000)
+        };
         run(&mut store, &opts).unwrap();
         let after: i64 = store
             .conn()
-            .query_row("SELECT refcount FROM blobs WHERE hash=?1", [a.as_bytes().as_slice()], |r| r.get(0))
+            .query_row(
+                "SELECT refcount FROM blobs WHERE hash=?1",
+                [a.as_bytes().as_slice()],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(after, 1, "one A revision survives in the floor");
         let _ = fid;

@@ -191,9 +191,11 @@ mod tests {
     fn content_roundtrips() {
         let (mut store, _sid, fid) = setup();
         let id = store
-            .transaction(|c| match revisions::insert(c, &rev(fid, b"payload!", 10, EventKind::Create))? {
-                Outcome::Inserted(id) => Ok(id),
-                Outcome::Skipped => panic!("expected insert"),
+            .transaction(|c| {
+                match revisions::insert(c, &rev(fid, b"payload!", 10, EventKind::Create))? {
+                    Outcome::Inserted(id) => Ok(id),
+                    Outcome::Skipped => panic!("expected insert"),
+                }
             })
             .unwrap();
         let got = revisions::content(store.conn(), id).unwrap();
@@ -211,7 +213,10 @@ mod tests {
                     Outcome::Inserted(_)
                 ));
                 // Second delete in a row is skipped.
-                assert_eq!(revisions::insert(c, &delete_rev(fid, 12))?, Outcome::Skipped);
+                assert_eq!(
+                    revisions::insert(c, &delete_rev(fid, 12))?,
+                    Outcome::Skipped
+                );
                 Ok(())
             })
             .unwrap();

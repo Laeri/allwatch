@@ -92,7 +92,9 @@ pub fn resolve(cfg: &Config) -> Result<Vec<ResolvedRoot>> {
         let Some(root) = canon(root_s) else { continue };
         let found = discover::find_git_repos(&root, cfg.discover.max_depth, &cfg.discover.except)?;
         for repo in found {
-            let Some(repo) = canon(&repo.to_string_lossy()) else { continue };
+            let Some(repo) = canon(&repo.to_string_lossy()) else {
+                continue;
+            };
             roots.push(ResolvedRoot {
                 label: default_label(&repo),
                 path: repo,
@@ -202,4 +204,3 @@ mod tests {
         assert!(!resolved[0].is_git_repo);
     }
 }
-

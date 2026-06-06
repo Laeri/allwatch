@@ -1,7 +1,7 @@
 //! `files` table operations.
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[allow(dead_code)] // mirrors the DB row; not every column is read yet
@@ -142,7 +142,7 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<FileRow>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{sources, Store};
+    use crate::store::{Store, sources};
 
     fn store_with_source() -> (Store, i64) {
         let mut store = Store::open_in_memory().unwrap();
@@ -153,8 +153,12 @@ mod tests {
     }
 
     fn last_seen(conn: &Connection, id: i64) -> i64 {
-        conn.query_row("SELECT last_seen_at FROM files WHERE id = ?1", params![id], |r| r.get(0))
-            .unwrap()
+        conn.query_row(
+            "SELECT last_seen_at FROM files WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -184,7 +188,11 @@ mod tests {
                 Ok((orig, moved))
             })
             .unwrap();
-        assert_eq!(moved, Some(orig), "identity (and timeline) follows the move");
+        assert_eq!(
+            moved,
+            Some(orig),
+            "identity (and timeline) follows the move"
+        );
         assert_eq!(find_id(store.conn(), sid, "a.txt").unwrap(), None);
         assert_eq!(find_id(store.conn(), sid, "b.txt").unwrap(), Some(orig));
     }
@@ -193,7 +201,9 @@ mod tests {
     fn rename_returns_none_when_source_path_is_absent() {
         let (mut store, sid) = store_with_source();
         let moved = store
-            .transaction(|c| rename_within_source(c, sid, "ghost.txt", "b.txt", "/tmp/repo/b.txt", 20))
+            .transaction(|c| {
+                rename_within_source(c, sid, "ghost.txt", "b.txt", "/tmp/repo/b.txt", 20)
+            })
             .unwrap();
         assert_eq!(moved, None);
     }

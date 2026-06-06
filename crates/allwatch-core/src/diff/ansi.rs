@@ -78,7 +78,9 @@ fn consume_escape(bytes: &[u8], i: usize, style: &mut SpanStyle) -> usize {
         Some(b']') => {
             // OSC: skip until BEL or ST (ESC \).
             let mut j = i + 2;
-            while j < n && bytes[j] != 0x07 && !(bytes[j] == 0x1b && bytes.get(j + 1) == Some(&b'\\'))
+            while j < n
+                && bytes[j] != 0x07
+                && !(bytes[j] == 0x1b && bytes.get(j + 1) == Some(&b'\\'))
             {
                 j += 1;
             }

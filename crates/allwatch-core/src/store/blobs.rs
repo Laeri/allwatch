@@ -1,7 +1,7 @@
 //! Content-addressed blob helpers: hashing, compression, and reads.
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 /// blake3 digest of `data`.
 pub fn hash(data: &[u8]) -> blake3::Hash {
@@ -47,11 +47,9 @@ pub fn is_binary(conn: &Connection, hash: &[u8]) -> Result<bool> {
 
 /// Total stored (compressed) blob bytes.
 pub fn total_stored_bytes(conn: &Connection) -> Result<u64> {
-    let n: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(size_stored), 0) FROM blobs",
-        [],
-        |r| r.get(0),
-    )?;
+    let n: i64 = conn.query_row("SELECT COALESCE(SUM(size_stored), 0) FROM blobs", [], |r| {
+        r.get(0)
+    })?;
     Ok(n.max(0) as u64)
 }
 
@@ -98,7 +96,10 @@ mod tests {
     fn read_returns_content_for_known_hash_and_none_otherwise() {
         let store = Store::open_in_memory().unwrap();
         let h = put_blob(store.conn(), b"payload!", false);
-        assert_eq!(read(store.conn(), &h).unwrap().as_deref(), Some(&b"payload!"[..]));
+        assert_eq!(
+            read(store.conn(), &h).unwrap().as_deref(),
+            Some(&b"payload!"[..])
+        );
         assert!(read(store.conn(), &[0u8; 32]).unwrap().is_none());
     }
 

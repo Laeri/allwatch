@@ -238,8 +238,8 @@ impl Session {
     }
 
     pub fn reload_changesets(&mut self) {
-        self.changesets =
-            change_sets::list(self.client.conn(), false, PROJECT_TIMELINE_LIMIT).unwrap_or_default();
+        self.changesets = change_sets::list(self.client.conn(), false, PROJECT_TIMELINE_LIMIT)
+            .unwrap_or_default();
         if self.sel_changeset >= self.changesets.len() {
             self.sel_changeset = self.changesets.len().saturating_sub(1);
         }
@@ -578,7 +578,11 @@ impl Session {
         if self.scope == TimelineScope::Project {
             match self.focus {
                 Focus::Files if !self.changeset_members.is_empty() => {
-                    self.sel_member = if top { 0 } else { self.changeset_members.len() - 1 };
+                    self.sel_member = if top {
+                        0
+                    } else {
+                        self.changeset_members.len() - 1
+                    };
                     self.mark_diff_dirty();
                 }
                 _ if !self.changesets.is_empty() => {
@@ -705,7 +709,10 @@ impl Session {
 
     /// Add a gitignore track-override for the selected file. Returns a status message.
     pub fn toggle_track(&mut self) -> Option<String> {
-        let (src, file) = (self.current_source()?.clone(), self.selected_file()?.clone());
+        let (src, file) = (
+            self.current_source()?.clone(),
+            self.selected_file()?.clone(),
+        );
         // Opens a brief read/write connection alongside the daemon; WAL +
         // busy_timeout serialize the write, but a VACUUM in flight can still
         // time out, so surface a friendly hint rather than a raw SQLite error.
@@ -748,7 +755,10 @@ impl Session {
                 if !report.skipped.is_empty() {
                     s.push_str(&format!(", {} skipped", report.skipped.len()));
                 }
-                s.push_str(&format!(" — undo: change set {}", report.undo_change_set_id));
+                s.push_str(&format!(
+                    " — undo: change set {}",
+                    report.undo_change_set_id
+                ));
                 s
             }
             Err(e) => Client::busy_status("revert", &e),
@@ -829,7 +839,7 @@ mod tests {
     use super::*;
     use crate::diff::DiffEngine;
     use crate::store::revisions::{EventKind, NewRevision};
-    use crate::store::{meta, Store};
+    use crate::store::{Store, meta};
 
     fn content(file_id: i64, body: &[u8], at: i64, kind: EventKind) -> NewRevision {
         NewRevision::content(
@@ -1023,7 +1033,10 @@ mod tests {
         sess.toggle_scope();
         assert_eq!(sess.scope, TimelineScope::Project);
         assert_eq!(sess.focus, Focus::Sources);
-        assert!(!sess.changesets.is_empty(), "the seeded label is a change set");
+        assert!(
+            !sess.changesets.is_empty(),
+            "the seeded label is a change set"
+        );
         assert!(sess.selected_changeset().is_some());
         assert!(!sess.changeset_members.is_empty());
         sess.toggle_scope();

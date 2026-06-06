@@ -7,9 +7,7 @@ use anyhow::{Context, Result};
 use crossbeam_channel::Sender;
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{
-    new_debouncer, DebounceEventResult, Debouncer, RecommendedCache,
-};
+use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use tracing::{debug, warn};
 
 /// A raw watch event: either a single affected path, or a rename whose `from`
@@ -44,8 +42,7 @@ pub fn spawn(roots: &[PathBuf], debounce: Duration, tx: Sender<RawEvent>) -> Res
         }
     };
 
-    let mut debouncer =
-        new_debouncer(debounce, None, handler).context("creating file watcher")?;
+    let mut debouncer = new_debouncer(debounce, None, handler).context("creating file watcher")?;
 
     for root in roots {
         match debouncer.watch(root, RecursiveMode::Recursive) {
@@ -54,7 +51,9 @@ pub fn spawn(roots: &[PathBuf], debounce: Duration, tx: Sender<RawEvent>) -> Res
         }
     }
 
-    Ok(Watcher { _debouncer: debouncer })
+    Ok(Watcher {
+        _debouncer: debouncer,
+    })
 }
 
 /// Classify one debounced event into the [`RawEvent`]s to forward.

@@ -1,7 +1,7 @@
 //! `track_overrides` table operations (gitignore re-include allowlist).
 
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 
 /// Add a glob override. `source_id == None` makes it global.
 pub fn add(conn: &Connection, source_id: Option<i64>, glob: &str, now: i64) -> Result<()> {
@@ -15,9 +15,8 @@ pub fn add(conn: &Connection, source_id: Option<i64>, glob: &str, now: i64) -> R
 
 /// List globs that apply to a source: its own plus all global overrides.
 pub fn list_effective(conn: &Connection, source_id: i64) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT glob FROM track_overrides WHERE source_id IS NULL OR source_id = ?1",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT glob FROM track_overrides WHERE source_id IS NULL OR source_id = ?1")?;
     let rows = stmt
         .query_map(params![source_id], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -27,7 +26,7 @@ pub fn list_effective(conn: &Connection, source_id: i64) -> Result<Vec<String>> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{sources, Store};
+    use crate::store::{Store, sources};
 
     fn two_sources() -> (Store, i64, i64) {
         let mut store = Store::open_in_memory().unwrap();

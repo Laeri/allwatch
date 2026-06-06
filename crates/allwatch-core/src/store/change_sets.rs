@@ -2,7 +2,7 @@
 //! and system markers. A revision belongs to at most one change set.
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::revisions::EventKind;
 use super::{files, revisions, sources};
@@ -105,12 +105,7 @@ pub fn open_auto(conn: &Connection, at: i64) -> Result<i64> {
 }
 
 /// Create a system change set (e.g. the initial scan or a restore snapshot).
-pub fn insert_system(
-    conn: &Connection,
-    label: &str,
-    origin: &'static str,
-    at: i64,
-) -> Result<i64> {
+pub fn insert_system(conn: &Connection, label: &str, origin: &'static str, at: i64) -> Result<i64> {
     insert(
         conn,
         &NewChangeSet {
@@ -208,7 +203,9 @@ pub fn list(conn: &Connection, labeled_only: bool, limit: i64) -> Result<Vec<Cha
 /// Fetch a single change set with its counts.
 pub fn get(conn: &Connection, id: i64) -> Result<Option<ChangeSetRow>> {
     let sql = format!("{LIST_SELECT} WHERE cs.id = ?1 GROUP BY cs.id");
-    Ok(conn.query_row(&sql, params![id], row_to_changeset).optional()?)
+    Ok(conn
+        .query_row(&sql, params![id], row_to_changeset)
+        .optional()?)
 }
 
 /// The revisions in a change set, joined with file paths, ordered by path.
@@ -255,7 +252,7 @@ pub fn delete_orphans(conn: &Connection) -> Result<usize> {
 mod tests {
     use super::*;
     use crate::store::revisions::NewRevision;
-    use crate::store::{blobs, Store};
+    use crate::store::{Store, blobs};
 
     fn content_rev(file_id: i64, body: &[u8], at: i64, cs: Option<i64>) -> NewRevision {
         let mut r = NewRevision::content(
@@ -292,7 +289,9 @@ mod tests {
     #[test]
     fn insert_label_pins_a_snapshot_of_every_tracked_file() {
         let (mut store, _sid) = store_with_files(&[("a.txt", b"alpha"), ("b.txt", b"beta")]);
-        let cs = store.transaction(|c| insert_label(c, "before refactor", 100)).unwrap();
+        let cs = store
+            .transaction(|c| insert_label(c, "before refactor", 100))
+            .unwrap();
 
         let row = get(store.conn(), cs).unwrap().unwrap();
         assert!(row.is_label());

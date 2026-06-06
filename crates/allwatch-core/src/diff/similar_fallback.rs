@@ -36,7 +36,10 @@ pub fn diff(a: &[u8], b: &[u8]) -> DiffDoc {
             spans: vec![
                 DiffSpan {
                     text: format!("{sign} "),
-                    style: SpanStyle { bold: true, ..style },
+                    style: SpanStyle {
+                        bold: true,
+                        ..style
+                    },
                 },
                 DiffSpan { text: value, style },
             ],
@@ -57,13 +60,27 @@ mod tests {
     fn marks_insertions_and_deletions() {
         let doc = diff(b"one\ntwo\n", b"one\ntwo changed\n");
         let rendered: Vec<String> = doc.lines.iter().map(|l| l.text()).collect();
-        assert!(rendered.iter().any(|l| l.starts_with("- ") && l.contains("two")));
-        assert!(rendered
-            .iter()
-            .any(|l| l.starts_with("+ ") && l.contains("two changed")));
-        assert!(rendered.iter().any(|l| l.starts_with("  ") && l.contains("one")));
+        assert!(
+            rendered
+                .iter()
+                .any(|l| l.starts_with("- ") && l.contains("two"))
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|l| l.starts_with("+ ") && l.contains("two changed"))
+        );
+        assert!(
+            rendered
+                .iter()
+                .any(|l| l.starts_with("  ") && l.contains("one"))
+        );
         // Deletion gutter is red and bold.
-        let del = doc.lines.iter().find(|l| l.text().starts_with("- ")).unwrap();
+        let del = doc
+            .lines
+            .iter()
+            .find(|l| l.text().starts_with("- "))
+            .unwrap();
         assert_eq!(del.spans[0].style.fg, Some(Color::Ansi16(1)));
         assert!(del.spans[0].style.bold);
     }

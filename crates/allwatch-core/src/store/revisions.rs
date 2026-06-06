@@ -1,7 +1,7 @@
 //! `revisions` table operations and the dedupe-on-hash write path.
 
-use anyhow::{anyhow, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{Result, anyhow};
+use rusqlite::{Connection, OptionalExtension, params};
 
 /// The kind of change a revision records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,7 +375,7 @@ fn row_to_revision(r: &rusqlite::Row<'_>) -> rusqlite::Result<RevisionRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{blobs, files, sources, Store};
+    use crate::store::{Store, blobs, files, sources};
 
     fn rev(file_id: i64, content: &[u8], at: i64, kind: EventKind) -> NewRevision {
         NewRevision::content(
@@ -470,7 +470,16 @@ mod tests {
             .transaction(|c| {
                 insert(c, &rev(fid, b"x", 10, EventKind::Create))?;
                 // Reference the existing blob without recompressing (the label path).
-                insert_ref(c, fid, Some(h.as_bytes()), Some(0o644), 1, 11, EventKind::Modify, None)?;
+                insert_ref(
+                    c,
+                    fid,
+                    Some(h.as_bytes()),
+                    Some(0o644),
+                    1,
+                    11,
+                    EventKind::Modify,
+                    None,
+                )?;
                 Ok(())
             })
             .unwrap();
@@ -512,7 +521,10 @@ mod tests {
         let second = store
             .transaction(|c| {
                 insert(c, &rev(fid, b"a", 10, EventKind::Create))?;
-                Ok(inserted_id(insert(c, &rev(fid, b"b", 10, EventKind::Modify))?))
+                Ok(inserted_id(insert(
+                    c,
+                    &rev(fid, b"b", 10, EventKind::Modify),
+                )?))
             })
             .unwrap();
         assert_eq!(latest(store.conn(), fid).unwrap().unwrap().id, second);

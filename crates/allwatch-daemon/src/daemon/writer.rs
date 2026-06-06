@@ -9,7 +9,7 @@ use tracing::{debug, info, warn};
 
 use allwatch_core::store::gc::{self, GcOptions};
 use allwatch_core::store::revisions::{self, EventKind, NewRevision};
-use allwatch_core::store::{change_sets, files, meta, Connection, Store};
+use allwatch_core::store::{Connection, Store, change_sets, files, meta};
 use allwatch_core::util;
 
 use super::ingest::Ingested;
@@ -118,7 +118,12 @@ pub fn run(
 /// never kills the writer thread and silently stops all recording. `flush`
 /// takes the batch up front, so a failed batch is dropped (and logged), and the
 /// rolled-back transaction leaves the store usable for the next batch.
-fn try_flush(store: &mut Store, batch: &mut Vec<Ingested>, zstd_level: i32, coalescer: &mut Coalescer) {
+fn try_flush(
+    store: &mut Store,
+    batch: &mut Vec<Ingested>,
+    zstd_level: i32,
+    coalescer: &mut Coalescer,
+) {
     if batch.is_empty() {
         return;
     }
@@ -159,7 +164,12 @@ fn coalesce_renames(c: &Connection, items: Vec<Ingested>) -> Result<Vec<Ingested
     // Index deletes by the content their file currently holds.
     let mut delete_by_hash: HashMap<(i64, Vec<u8>), usize> = HashMap::new();
     for (i, it) in items.iter().enumerate() {
-        if let Ingested::Delete { source_id, rel_path, .. } = it {
+        if let Ingested::Delete {
+            source_id,
+            rel_path,
+            ..
+        } = it
+        {
             if let Some(fid) = files::find_id(c, *source_id, rel_path)? {
                 if let Some(rev) = revisions::latest(c, fid)? {
                     if rev.size_orig > 0 {
@@ -280,7 +290,11 @@ fn flush(
     // the coalescer is only advanced after the transaction commits, so a rolled
     // back flush never leaves it pointing at a change set that was never written.
     let now_inst = Instant::now();
-    let reuse_live = if has_live { coalescer.fresh(now_inst) } else { None };
+    let reuse_live = if has_live {
+        coalescer.fresh(now_inst)
+    } else {
+        None
+    };
     let reuse_initial = coalescer.initial_id;
 
     let (written, live_id, initial_id) = store.transaction(move |c| {
@@ -310,7 +324,11 @@ fn flush(
         // Consume `items` by value so each blob's compressed bytes move into the
         // revision instead of being cloned.
         for item in items {
-            let cs = if item.is_initial() { initial_cs } else { live_cs };
+            let cs = if item.is_initial() {
+                initial_cs
+            } else {
+                live_cs
+            };
             match item {
                 Ingested::Content {
                     source_id,
@@ -365,11 +383,19 @@ fn flush(
                     is_binary,
                 } => {
                     let to_abs_s = to_abs.to_string_lossy().to_string();
-                    match files::rename_within_source(c, source_id, &from_rel, &to_rel, &to_abs_s, now)? {
+                    match files::rename_within_source(
+                        c, source_id, &from_rel, &to_rel, &to_abs_s, now,
+                    )? {
                         // Identity preserved: one row carries the timeline across.
                         Some(file_id) => {
                             let mut rev = NewRevision::content(
-                                file_id, hash, compressed, size_orig, zstd_level, now, mode_bits,
+                                file_id,
+                                hash,
+                                compressed,
+                                size_orig,
+                                zstd_level,
+                                now,
+                                mode_bits,
                                 EventKind::Rename,
                             );
                             rev.change_set_id = cs;
@@ -383,7 +409,8 @@ fn flush(
                         None => {
                             if let Some(from_id) = files::find_id(c, source_id, &from_rel)? {
                                 let del = delete_revision(from_id, zstd_level, now, cs);
-                                if let revisions::Outcome::Inserted(_) = revisions::insert(c, &del)? {
+                                if let revisions::Outcome::Inserted(_) = revisions::insert(c, &del)?
+                                {
                                     written += 1;
                                 }
                             }
@@ -394,7 +421,8 @@ fn flush(
                                 EventKind::Create
                             };
                             let mut rev = NewRevision::content(
-                                to_id, hash, compressed, size_orig, zstd_level, now, mode_bits, kind,
+                                to_id, hash, compressed, size_orig, zstd_level, now, mode_bits,
+                                kind,
                             );
                             rev.change_set_id = cs;
                             rev.is_binary = is_binary;
@@ -433,7 +461,7 @@ fn flush(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use allwatch_core::store::{blobs, files, revisions, sources, Store};
+    use allwatch_core::store::{Store, blobs, files, revisions, sources};
 
     fn content_item(source_id: i64, body: &[u8]) -> Ingested {
         Ingested::Content {
@@ -470,7 +498,10 @@ mod tests {
         let mut good = vec![content_item(sid, b"hello")];
         flush(&mut store, &mut good, 9, &mut cz).unwrap();
         let fid = files::find_id(store.conn(), sid, "a.txt").unwrap().unwrap();
-        assert_eq!(revisions::list_for_file(store.conn(), fid).unwrap().len(), 1);
+        assert_eq!(
+            revisions::list_for_file(store.conn(), fid).unwrap().len(),
+            1
+        );
 
         // The live edit was grouped into an auto change set.
         let grouped: i64 = store
@@ -511,8 +542,15 @@ mod tests {
         flush(&mut store, &mut rename, 9, &mut cz).unwrap();
 
         // Same file row carries over (no new file id) and now lives at b.txt.
-        assert!(files::find_id(store.conn(), sid, "a.txt").unwrap().is_none());
-        assert_eq!(files::find_id(store.conn(), sid, "b.txt").unwrap(), Some(fid));
+        assert!(
+            files::find_id(store.conn(), sid, "a.txt")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            files::find_id(store.conn(), sid, "b.txt").unwrap(),
+            Some(fid)
+        );
         let revs = revisions::list_for_file(store.conn(), fid).unwrap();
         assert_eq!(revs.len(), 2, "history follows the rename");
         assert_eq!(revs[0].event_kind, "rename");
@@ -554,8 +592,15 @@ mod tests {
         flush(&mut store, &mut batch, 9, &mut cz).unwrap();
 
         // Identity preserved: a.txt's row now lives at b.txt with a rename event.
-        assert!(files::find_id(store.conn(), sid, "a.txt").unwrap().is_none());
-        assert_eq!(files::find_id(store.conn(), sid, "b.txt").unwrap(), Some(fid));
+        assert!(
+            files::find_id(store.conn(), sid, "a.txt")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            files::find_id(store.conn(), sid, "b.txt").unwrap(),
+            Some(fid)
+        );
         let revs = revisions::list_for_file(store.conn(), fid).unwrap();
         assert_eq!(revs[0].event_kind, "rename");
         assert_eq!(revs[0].old_rel_path.as_deref(), Some("a.txt"));
@@ -669,7 +714,10 @@ mod tests {
         flush(&mut store, &mut rename, 9, &mut cz).unwrap();
 
         // b.txt keeps its own identity (a.txt did not take it over).
-        assert_eq!(files::find_id(store.conn(), sid, "b.txt").unwrap(), Some(fid_b));
+        assert_eq!(
+            files::find_id(store.conn(), sid, "b.txt").unwrap(),
+            Some(fid_b)
+        );
         // a.txt was recorded as deleted.
         assert!(files::get(store.conn(), fid_a).unwrap().unwrap().deleted);
         let a_revs = revisions::list_for_file(store.conn(), fid_a).unwrap();

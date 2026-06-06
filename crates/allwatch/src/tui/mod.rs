@@ -15,9 +15,9 @@ use crossbeam_channel::{select, unbounded};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use time::UtcOffset;
 
+use crate::{config, paths};
 use allwatch_core::client::Client;
 use allwatch_core::diff::DiffEngine;
-use crate::{config, paths};
 
 use app::{App, Mode};
 use keymap::{Action, Keymap};
@@ -152,9 +152,9 @@ fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) {
 mod tests {
     use super::*;
     use allwatch_core::store::revisions::{EventKind, NewRevision};
-    use allwatch_core::store::{blobs, files, revisions, sources, Store};
-    use ratatui::backend::TestBackend;
+    use allwatch_core::store::{Store, blobs, files, revisions, sources};
     use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     fn rev(file_id: i64, body: &[u8], at: i64) -> NewRevision {
         NewRevision::content(
