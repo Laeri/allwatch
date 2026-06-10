@@ -5,6 +5,7 @@
 pub mod filter;
 pub mod ingest;
 pub mod pipeline;
+pub mod rescan;
 pub mod watcher;
 pub mod writer;
 
@@ -88,19 +89,23 @@ fn acquire_pidfile() -> Result<PidGuard> {
 }
 
 /// Run the daemon until interrupted (Ctrl-C / SIGTERM).
-pub fn run(cfg: &Config, _foreground: bool) -> Result<()> {
+pub fn run(cfg: &Config, cfg_path: &Path, _foreground: bool) -> Result<()> {
     let roots = resolve(cfg)?;
-    if roots.is_empty() {
+    let nothing_configured =
+        cfg.watch.is_empty() && cfg.discover.roots.is_empty() && cfg.discover.additional.is_empty();
+    if roots.is_empty() && nothing_configured {
         warn!("no watch sources configured — run `allwatch init` or `allwatch add <path>`");
         println!("No watch sources configured. Run `allwatch init` or `allwatch add <path>`.");
         return Ok(());
     }
+    // Configured-but-empty (e.g. a discover root with no repos yet) keeps the
+    // daemon alive: the periodic rescan picks repos up as they appear.
 
     let db_path = config::db_path(cfg)?;
     let _pid = acquire_pidfile()?;
     info!("allwatch daemon starting; db = {}", db_path.display());
 
-    let pipeline = pipeline::spawn(cfg, &db_path, roots)?;
+    let pipeline = pipeline::spawn(cfg, Some(cfg_path), &db_path, roots)?;
 
     // Block until Ctrl-C / SIGTERM.
     let (tx, rx) = crossbeam_channel::bounded::<()>(1);
@@ -168,7 +173,7 @@ mod tests {
         }];
 
         let roots = resolve(&cfg).unwrap();
-        let pipeline = pipeline::spawn(&cfg, &db, roots).unwrap();
+        let pipeline = pipeline::spawn(&cfg, None, &db, roots).unwrap();
 
         let budget = Duration::from_secs(20);
         let file = root.join("a.txt");
@@ -253,7 +258,7 @@ mod tests {
             respect_gitignore: Some(respect_gitignore),
         }];
         let roots = resolve(&cfg).unwrap();
-        let pipeline = pipeline::spawn(&cfg, &db, roots).unwrap();
+        let pipeline = pipeline::spawn(&cfg, None, &db, roots).unwrap();
         (db, dbdir, pipeline)
     }
 
@@ -327,6 +332,66 @@ mod tests {
         assert!(
             wait_recorded(&db, &root_str, "sub/deep/nested.txt"),
             "the recursive watch captures nested files"
+        );
+
+        pipeline.shutdown();
+    }
+
+    #[test]
+    fn rescan_picks_up_a_repo_created_after_startup() {
+        let base = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(base.path()).unwrap();
+        let dbdir = tempfile::tempdir().unwrap();
+        let db = dbdir.path().join("history.db");
+
+        // One repo exists at startup; the discover root is watched for more.
+        let repo1 = root.join("repo1");
+        fs::create_dir_all(repo1.join(".git")).unwrap();
+        fs::write(repo1.join("one.txt"), "v1").unwrap();
+
+        let mut cfg = Config::default();
+        cfg.daemon.debounce_ms = 100;
+        cfg.daemon.flush_interval_ms = 100;
+        cfg.storage.db_path = Some(db.to_string_lossy().into_owned());
+        cfg.discover.roots = vec![root.to_string_lossy().into_owned()];
+        cfg.discover.rescan_every = "1s".to_string();
+
+        let roots = resolve(&cfg).unwrap();
+        assert_eq!(roots.len(), 1);
+        let pipeline = pipeline::spawn(&cfg, None, &db, roots).unwrap();
+
+        let repo1_str = repo1.to_string_lossy().to_string();
+        assert!(
+            poll(Duration::from_secs(20), || {
+                revs_of(&db, &repo1_str, "one.txt").filter(|r| !r.is_empty())
+            })
+            .is_some(),
+            "startup scan records the existing repo"
+        );
+
+        // A new repo appears after startup; the rescan must start tracking it.
+        let repo2 = root.join("repo2");
+        fs::create_dir_all(repo2.join(".git")).unwrap();
+        fs::write(repo2.join("two.txt"), "new").unwrap();
+        let repo2_str = repo2.to_string_lossy().to_string();
+        assert!(
+            poll(Duration::from_secs(30), || {
+                revs_of(&db, &repo2_str, "two.txt").filter(|r| !r.is_empty())
+            })
+            .is_some(),
+            "rescan discovers and seeds the new repo"
+        );
+
+        // Live edits in the new repo are now watched too.
+        std::thread::sleep(Duration::from_millis(250));
+        fs::write(repo2.join("two.txt"), "edited").unwrap();
+        assert!(
+            poll(Duration::from_secs(20), || {
+                let revs = revs_of(&db, &repo2_str, "two.txt")?;
+                (revs.len() >= 2).then_some(())
+            })
+            .is_some(),
+            "the new repo is live-watched after the rescan"
         );
 
         pipeline.shutdown();

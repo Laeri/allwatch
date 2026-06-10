@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::Result;
 use crossbeam_channel::{Sender, bounded};
 use ignore::WalkBuilder;
-use tracing::info;
+use tracing::{info, warn};
 
 use allwatch_core::config::Config;
 use allwatch_core::config::resolve::ResolvedRoot;
@@ -18,18 +19,26 @@ use allwatch_core::{discover, util};
 
 use super::filter::{Decision, RepoFilter};
 use super::ingest::{self, Ingested, WorkItem};
-use super::{watcher, writer};
+use super::{rescan, watcher, writer};
 
 /// A running daemon pipeline. Call [`Pipeline::shutdown`] to stop cleanly.
 pub struct Pipeline {
-    watcher: watcher::Watcher,
+    watcher: Arc<watcher::Watcher>,
+    /// Dropping this tells the rescan thread (which holds its own watcher and
+    /// work-channel handles) to exit.
+    rescan_stop: Option<Sender<()>>,
     handles: Vec<JoinHandle<()>>,
 }
 
 impl Pipeline {
     /// Stop watching and drain in-flight work. Joins all worker threads.
     pub fn shutdown(self) {
-        let Pipeline { watcher, handles } = self;
+        let Pipeline {
+            watcher,
+            rescan_stop,
+            handles,
+        } = self;
+        drop(rescan_stop); // rescan thread exits, releasing its watcher handle
         drop(watcher); // closes the raw channel; cascades through the pipeline
         for h in handles {
             let _ = h.join();
@@ -64,7 +73,7 @@ fn sync_sources(store: &mut Store, roots: &[ResolvedRoot]) -> Result<Vec<(i64, R
 }
 
 /// Effective override globs per source: global config plus stored per-source.
-fn override_map(
+pub(crate) fn override_map(
     store: &Store,
     cfg: &Config,
     sources: &[(i64, ResolvedRoot)],
@@ -79,7 +88,7 @@ fn override_map(
 }
 
 /// Build per-source filters, longest root first.
-fn build_routes(
+pub(crate) fn build_routes(
     sources: &[(i64, ResolvedRoot)],
     overrides: &HashMap<i64, Vec<String>>,
     max_file_size: u64,
@@ -112,7 +121,7 @@ fn route(routes: &[(i64, RepoFilter)], abs: &Path) -> Option<(i64, String)> {
 }
 
 /// Walk every root and seed `initial` work items for files needing a snapshot.
-fn initial_scan(routes: &[(i64, RepoFilter)], work_tx: &Sender<WorkItem>) {
+pub(crate) fn initial_scan(routes: &[(i64, RepoFilter)], work_tx: &Sender<WorkItem>) {
     for (sid, f) in routes {
         let walker = WalkBuilder::new(f.root())
             .standard_filters(false)
@@ -140,8 +149,14 @@ fn initial_scan(routes: &[(i64, RepoFilter)], work_tx: &Sender<WorkItem>) {
 }
 
 /// Spawn the full pipeline. The returned [`Pipeline`] owns the watcher and worker
-/// threads.
-pub fn spawn(cfg: &Config, db_path: &Path, roots: Vec<ResolvedRoot>) -> Result<Pipeline> {
+/// threads. `cfg_path`, when given, lets the periodic rescan re-read the config
+/// so sources added there are picked up without a restart.
+pub fn spawn(
+    cfg: &Config,
+    cfg_path: Option<&Path>,
+    db_path: &Path,
+    roots: Vec<ResolvedRoot>,
+) -> Result<Pipeline> {
     let max_file_size = cfg.storage.max_file_bytes()?;
     let zstd_level = cfg.storage.zstd_level;
     let debounce = Duration::from_millis(cfg.daemon.debounce_ms);
@@ -164,7 +179,12 @@ pub fn spawn(cfg: &Config, db_path: &Path, roots: Vec<ResolvedRoot>) -> Result<P
 
     // Two independent route sets: one for the live filter thread, one for the
     // startup scan thread (RepoFilter is not Clone — each thread owns its own).
-    let live_routes = build_routes(&sources, &overrides, max_file_size)?;
+    // The live set is shared behind a lock so the periodic rescan can extend it.
+    let live_routes = Arc::new(RwLock::new(build_routes(
+        &sources,
+        &overrides,
+        max_file_size,
+    )?));
     let scan_routes = build_routes(&sources, &overrides, max_file_size)?;
 
     let watch_paths: Vec<PathBuf> = sources.iter().map(|(_, r)| r.path.clone()).collect();
@@ -214,11 +234,13 @@ pub fn spawn(cfg: &Config, db_path: &Path, roots: Vec<ResolvedRoot>) -> Result<P
 
     // Filter/route thread for live events.
     let live_work_tx = work_tx.clone();
+    let filter_routes = live_routes.clone();
     handles.push(std::thread::spawn(move || {
         for ev in raw_rx.iter() {
+            let routes = filter_routes.read().unwrap();
             match ev {
                 watcher::RawEvent::Path(path) => {
-                    if let Some((sid, rel)) = route(&live_routes, &path) {
+                    if let Some((sid, rel)) = route(&routes, &path) {
                         let _ = live_work_tx.send(WorkItem::Path {
                             source_id: sid,
                             abs_path: path,
@@ -228,8 +250,8 @@ pub fn spawn(cfg: &Config, db_path: &Path, roots: Vec<ResolvedRoot>) -> Result<P
                     }
                 }
                 watcher::RawEvent::Rename { from, to } => {
-                    let from_r = route(&live_routes, &from);
-                    let to_r = route(&live_routes, &to);
+                    let from_r = route(&routes, &from);
+                    let to_r = route(&routes, &to);
                     match (from_r, to_r) {
                         // Same source: preserve identity (and history).
                         (Some((sf, from_rel)), Some((st, to_rel))) if sf == st => {
@@ -271,7 +293,35 @@ pub fn spawn(cfg: &Config, db_path: &Path, roots: Vec<ResolvedRoot>) -> Result<P
 
     // Register the watcher BEFORE the startup scan so changes that happen during
     // the scan are captured (dedupe-on-hash collapses any overlap).
-    let watcher = watcher::spawn(&watch_paths, debounce, raw_tx)?;
+    let watcher = Arc::new(watcher::spawn(&watch_paths, debounce, raw_tx)?);
+
+    // Periodic rescan thread: picks up git repos (and config additions) that
+    // appear after startup.
+    let rescan_work_tx = work_tx.clone();
+    let mut rescan_stop = None;
+    if cfg.discover.rescan {
+        match cfg.discover.rescan_every_secs() {
+            Ok(0) => info!("periodic rescan disabled (rescan_every = 0)"),
+            Ok(secs) => {
+                let (stop_tx, stop_rx) = bounded::<()>(1);
+                let ctx = rescan::Rescanner {
+                    cfg: cfg.clone(),
+                    cfg_path: cfg_path.map(Path::to_path_buf),
+                    db_path: db_path.to_path_buf(),
+                    max_file_size,
+                    watcher: watcher.clone(),
+                    routes: live_routes,
+                    work_tx: rescan_work_tx,
+                };
+                handles.push(std::thread::spawn(move || {
+                    rescan::run(ctx, Duration::from_secs(secs), stop_rx);
+                }));
+                rescan_stop = Some(stop_tx);
+                info!("rescanning for new sources every {secs}s");
+            }
+            Err(e) => warn!("invalid [discover].rescan_every; periodic rescan disabled: {e}"),
+        }
+    }
 
     // Startup scan thread.
     handles.push(std::thread::spawn(move || {
@@ -279,7 +329,11 @@ pub fn spawn(cfg: &Config, db_path: &Path, roots: Vec<ResolvedRoot>) -> Result<P
         // work_tx dropped here, releasing the scan's hold on the work channel.
     }));
 
-    Ok(Pipeline { watcher, handles })
+    Ok(Pipeline {
+        watcher,
+        rescan_stop,
+        handles,
+    })
 }
 
 #[cfg(test)]

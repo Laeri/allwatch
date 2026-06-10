@@ -99,6 +99,12 @@ pub struct DiscoverConfig {
     pub max_depth: usize,
     pub except: Vec<String>,
     pub additional: Vec<String>,
+    /// Periodically re-scan while the daemon runs, picking up new git repos
+    /// (and config additions) without a restart. When `false`, sources change
+    /// only at daemon startup / via the CLI.
+    pub rescan: bool,
+    /// Interval between re-scans (e.g. `"30m"`, `"1h"`); `"0"` disables.
+    pub rescan_every: String,
 }
 
 impl Default for DiscoverConfig {
@@ -108,7 +114,15 @@ impl Default for DiscoverConfig {
             max_depth: 6,
             except: vec!["**/node_modules/**".to_string(), "**/target/**".to_string()],
             additional: Vec::new(),
+            rescan: true,
+            rescan_every: "30m".to_string(),
         }
+    }
+}
+
+impl DiscoverConfig {
+    pub fn rescan_every_secs(&self) -> Result<u64> {
+        size::parse_duration_secs(&self.rescan_every)
     }
 }
 
@@ -171,5 +185,22 @@ impl KeyBinding {
             KeyBinding::One(s) => vec![s.as_str()],
             KeyBinding::Many(v) => v.iter().map(String::as_str).collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rescan_defaults_on_at_30m_and_is_overridable() {
+        let cfg: Config = toml::from_str("").unwrap();
+        assert!(cfg.discover.rescan);
+        assert_eq!(cfg.discover.rescan_every_secs().unwrap(), 1800);
+
+        let cfg: Config =
+            toml::from_str("[discover]\nrescan = false\nrescan_every = \"1h\"").unwrap();
+        assert!(!cfg.discover.rescan);
+        assert_eq!(cfg.discover.rescan_every_secs().unwrap(), 3600);
     }
 }

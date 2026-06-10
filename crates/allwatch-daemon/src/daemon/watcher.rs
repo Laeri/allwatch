@@ -1,6 +1,7 @@
 //! notify-debouncer-full setup: recursive watches feeding a channel of events.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -21,7 +22,18 @@ pub enum RawEvent {
 /// Keeps the debounced watcher alive; dropping it stops watching and closes the
 /// event channel (the handler holds the only `Sender`).
 pub struct Watcher {
-    _debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+    debouncer: Mutex<Debouncer<RecommendedWatcher, RecommendedCache>>,
+}
+
+impl Watcher {
+    /// Add another root to the running watcher (used by the periodic rescan).
+    pub fn watch(&self, root: &Path) -> Result<()> {
+        self.debouncer
+            .lock()
+            .unwrap()
+            .watch(root, RecursiveMode::Recursive)
+            .with_context(|| format!("watching {}", root.display()))
+    }
 }
 
 /// Start a recursive, debounced watcher over `roots`, forwarding every
@@ -52,7 +64,7 @@ pub fn spawn(roots: &[PathBuf], debounce: Duration, tx: Sender<RawEvent>) -> Res
     }
 
     Ok(Watcher {
-        _debouncer: debouncer,
+        debouncer: Mutex::new(debouncer),
     })
 }
 

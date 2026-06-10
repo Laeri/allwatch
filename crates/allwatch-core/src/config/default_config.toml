@@ -29,6 +29,10 @@ roots = []                   # e.g. ["~"] — seeded by `allwatch init`
 max_depth = 6
 except = ["**/node_modules/**", "**/target/**"]   # prune dirs / exclude repos
 additional = []              # extra non-git folders to also watch
+rescan = true                # re-scan periodically while the daemon runs, picking up
+                             # new repos and config additions without a restart; set
+                             # false to add sources only manually (CLI + restart)
+rescan_every = "30m"         # interval between re-scans (e.g. "30m", "1h")
 
 [gitignore]
 respect = true               # ignore gitignored files by default

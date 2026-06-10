@@ -29,7 +29,7 @@ fn main() -> Result<()> {
         let log_dir = paths::log_dir()?;
         let _guard = util::logging::init_daemon(cli.log, &log_dir, *foreground)?;
         let cfg = config::load(&cfg_path)?;
-        return daemon::run(&cfg, *foreground);
+        return daemon::run(&cfg, &cfg_path, *foreground);
     }
 
     util::logging::init_cli(cli.log);
@@ -240,7 +240,7 @@ fn run_add(
     }
     config::save_doc(cfg_path, &doc)?;
     println!("added watch: {p}");
-    println!("restart the daemon to apply.");
+    println!("a running daemon picks this up at its next rescan; restart it to apply now.");
     Ok(())
 }
 
@@ -270,7 +270,10 @@ fn run_discover(
         let mut doc = config::load_doc(cfg_path)?;
         if config::doc_add_to_array(&mut doc, "discover", "roots", &s) {
             config::save_doc(cfg_path, &doc)?;
-            println!("added discover root; restart the daemon to apply.");
+            println!(
+                "added discover root; a running daemon picks it up at its next rescan \
+                 (restart it to apply now)."
+            );
         } else {
             println!("{s} is already a discover root");
         }
