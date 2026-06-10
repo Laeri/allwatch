@@ -15,6 +15,19 @@ use crate::util;
 
 const RESTORE_ZSTD_LEVEL: i32 = 9;
 
+/// Paths are stored as UTF-8 via lossy conversion; a stored path containing the
+/// replacement character means the original was non-UTF-8 and writing to the
+/// stored string would create a *different* file.
+fn check_path_roundtrips(abs_path: &str) -> Result<()> {
+    if abs_path.contains('\u{FFFD}') {
+        return Err(anyhow!(
+            "recorded path {abs_path:?} contains characters lost in a non-UTF-8 \
+             conversion; restoring would write to the wrong path"
+        ));
+    }
+    Ok(())
+}
+
 fn atomic_write(target: &Path, data: &[u8], mode: Option<u32>) -> Result<()> {
     let dir = target
         .parent()
@@ -99,6 +112,7 @@ pub fn restore_revision(
     })?;
     let file = files::get(store.conn(), rev.file_id)?
         .ok_or_else(|| anyhow!("file for revision {revision_id} no longer tracked"))?;
+    check_path_roundtrips(&file.abs_path)?;
 
     let target = PathBuf::from(&file.abs_path);
 
@@ -188,6 +202,10 @@ pub fn restore_changeset(db_path: &Path, change_set_id: i64) -> Result<RollbackR
     let mut skipped: Vec<(PathBuf, String)> = Vec::new();
     for m in &members {
         let abs = PathBuf::from(&m.abs_path);
+        if let Err(e) = check_path_roundtrips(&m.abs_path) {
+            skipped.push((abs, e.to_string()));
+            continue;
+        }
         match m.blob_hash.as_deref() {
             None => plan.push((m.file_id, abs, Action::Remove)),
             Some(hash) => match blobs::read(store.conn(), hash)? {
