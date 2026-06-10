@@ -74,6 +74,13 @@ impl RepoFilter {
         &self.root
     }
 
+    /// Drop all cached gitignore matchers. Called when a `.gitignore` under
+    /// this root changes (edits — and creations, which are cached as `None` —
+    /// would otherwise be ignored until the daemon restarts).
+    pub fn invalidate_gitignore_cache(&self) {
+        self.cache.lock().unwrap().clear();
+    }
+
     /// Relative (slash-normalized) path of `abs` under this root, if any.
     pub fn rel_path(&self, abs: &Path) -> Option<String> {
         abs.strip_prefix(&self.root).ok().map(|r| {
@@ -279,6 +286,28 @@ mod tests {
             Decision::Reject(Reject::NoiseDir)
         );
         assert!(f.decide(&root.join("src/main.rs")).is_keep());
+    }
+
+    #[test]
+    fn gitignore_cache_invalidation_picks_up_new_rules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = &dunce::canonicalize(tmp.path()).unwrap();
+        write(&root.join("app.log"), "x");
+        let f = filter(root, true, &[]);
+
+        // No .gitignore yet: kept, and the (empty) matcher result is cached.
+        assert!(f.decide(&root.join("app.log")).is_keep());
+
+        // A .gitignore appears; the stale cache still keeps the file...
+        write(&root.join(".gitignore"), "*.log\n");
+        assert!(f.decide(&root.join("app.log")).is_keep());
+
+        // ...until the cache is invalidated.
+        f.invalidate_gitignore_cache();
+        assert_eq!(
+            f.decide(&root.join("app.log")),
+            Decision::Reject(Reject::Gitignored)
+        );
     }
 
     #[test]

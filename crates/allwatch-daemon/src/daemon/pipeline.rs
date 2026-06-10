@@ -120,6 +120,18 @@ fn route(routes: &[(i64, RepoFilter)], abs: &Path) -> Option<(i64, String)> {
     None
 }
 
+/// A changed `.gitignore` invalidates the cached matchers of every route it
+/// can affect, so new rules apply without a daemon restart.
+fn note_gitignore_change(routes: &[(i64, RepoFilter)], abs: &Path) {
+    if abs.file_name().is_some_and(|n| n == ".gitignore") {
+        for (_, f) in routes {
+            if abs.starts_with(f.root()) {
+                f.invalidate_gitignore_cache();
+            }
+        }
+    }
+}
+
 /// Walk every root and seed `initial` work items for files needing a snapshot.
 pub(crate) fn initial_scan(routes: &[(i64, RepoFilter)], work_tx: &Sender<WorkItem>) {
     for (sid, f) in routes {
@@ -240,6 +252,7 @@ pub fn spawn(
             let routes = filter_routes.read().unwrap();
             match ev {
                 watcher::RawEvent::Path(path) => {
+                    note_gitignore_change(&routes, &path);
                     if let Some((sid, rel)) = route(&routes, &path) {
                         let _ = live_work_tx.send(WorkItem::Path {
                             source_id: sid,
@@ -250,6 +263,8 @@ pub fn spawn(
                     }
                 }
                 watcher::RawEvent::Rename { from, to } => {
+                    note_gitignore_change(&routes, &from);
+                    note_gitignore_change(&routes, &to);
                     let from_r = route(&routes, &from);
                     let to_r = route(&routes, &to);
                     match (from_r, to_r) {
