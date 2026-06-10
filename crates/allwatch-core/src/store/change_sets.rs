@@ -217,7 +217,7 @@ pub fn revisions_in(conn: &Connection, change_set_id: i64) -> Result<Vec<ChangeS
          JOIN files f ON f.id = r.file_id
          LEFT JOIN blobs b ON b.hash = r.blob_hash
          WHERE r.change_set_id = ?1
-         ORDER BY f.rel_path",
+         ORDER BY f.rel_path, r.id",
     )?;
     let rows = stmt
         .query_map(params![change_set_id], |r| {

@@ -4,7 +4,7 @@
 //! store (the TUI's store is read-only), snapshots the current on-disk state
 //! first so a restore is itself undoable, then writes the file atomically.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
@@ -170,7 +170,18 @@ pub fn restore_changeset(db_path: &Path, change_set_id: i64) -> Result<RollbackR
 
     let cs = change_sets::get(store.conn(), change_set_id)?
         .ok_or_else(|| anyhow!("change set {change_set_id} not found"))?;
-    let members = change_sets::revisions_in(store.conn(), change_set_id)?;
+    let mut members = change_sets::revisions_in(store.conn(), change_set_id)?;
+
+    // A change set can hold several revisions of one file (the coalescer reuses
+    // an auto set for up to a minute of edits). The state "at" the change set
+    // is each file's newest member revision; keep only that one so the apply
+    // order is well-defined and the undo set holds no duplicates.
+    let newest: HashMap<i64, i64> = members.iter().fold(HashMap::new(), |mut acc, m| {
+        let e = acc.entry(m.file_id).or_insert(m.revision_id);
+        *e = (*e).max(m.revision_id);
+        acc
+    });
+    members.retain(|m| newest[&m.file_id] == m.revision_id);
 
     // Phase 1: plan every file's target state (read-only).
     let mut plan: Vec<(i64, PathBuf, Action)> = Vec::new();
@@ -359,6 +370,43 @@ mod tests {
         // The undo set captured the pre-rollback state, so the revert is reversible.
         restore_changeset(&db, report.undo_change_set_id).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"v2-modified");
+    }
+
+    #[test]
+    fn rollback_uses_the_newest_member_revision_per_file() {
+        use crate::store::change_sets;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        let db = dir.path().join("history.db");
+        std::fs::write(&file, "later").unwrap();
+
+        // One change set holding two revisions of the same file (a coalesced
+        // burst of edits): the rollback target is the newest of the two.
+        let cs = {
+            let mut store = Store::open(&db).unwrap();
+            store
+                .transaction(|c| {
+                    let sid = sources::upsert(
+                        c,
+                        dir.path().to_str().unwrap(),
+                        "r",
+                        "explicit",
+                        false,
+                        true,
+                        1,
+                    )?;
+                    let fid = files::upsert(c, sid, "a.txt", &file.to_string_lossy(), 1)?;
+                    let cs = change_sets::open_auto(c, 10)?;
+                    revisions::insert(c, &content_revision(fid, b"v1", None, 10, Some(cs)))?;
+                    revisions::insert(c, &content_revision(fid, b"v2", None, 11, Some(cs)))?;
+                    Ok(cs)
+                })
+                .unwrap()
+        };
+
+        let report = restore_changeset(&db, cs).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"v2", "newest member wins");
+        assert_eq!(report.restored.len(), 1, "the file is written exactly once");
     }
 
     #[test]
