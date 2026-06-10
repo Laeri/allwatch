@@ -26,7 +26,10 @@ fn atomic_write(target: &Path, data: &[u8], mode: Option<u32>) -> Result<()> {
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_else(|| "restored".to_string());
-    let tmp = dir.join(format!(".{fname}.allwatch-tmp"));
+    // The `.tmp` suffix matters: the daemon's editor-temp filter excludes it,
+    // so the temp file is never recorded even when the write and the rename
+    // land in different debounce windows.
+    let tmp = dir.join(format!(".{fname}.allwatch.tmp"));
     std::fs::write(&tmp, data)?;
     #[cfg(unix)]
     if let Some(m) = mode {
