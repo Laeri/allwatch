@@ -361,14 +361,17 @@ fn flush(
                 }
                 Ingested::Delete {
                     source_id,
-                    abs_path,
                     rel_path,
+                    ..
                 } => {
-                    let file_id =
-                        files::upsert(c, source_id, &rel_path, &abs_path.to_string_lossy(), now)?;
-                    let rev = delete_revision(file_id, zstd_level, now, cs);
-                    if let revisions::Outcome::Inserted(_) = revisions::insert(c, &rev)? {
-                        written += 1;
+                    // Only files with recorded history take a deletion marker.
+                    // Upserting here would leave permanent zero-revision rows
+                    // for never-tracked paths (e.g. a deleted directory).
+                    if let Some(file_id) = files::find_id(c, source_id, &rel_path)? {
+                        let rev = delete_revision(file_id, zstd_level, now, cs);
+                        if let revisions::Outcome::Inserted(_) = revisions::insert(c, &rev)? {
+                            written += 1;
+                        }
                     }
                 }
                 Ingested::Rename {
@@ -646,6 +649,37 @@ mod tests {
         // Kept active by recent edits, but the set has lived past COALESCE_MAX.
         cz.last = Some(t0 + Duration::from_secs(59));
         assert_eq!(cz.fresh(t0 + Duration::from_secs(61)), None);
+    }
+
+    #[test]
+    fn deleting_an_untracked_path_creates_no_file_row() {
+        let mut store = Store::open_in_memory().unwrap();
+        let sid = store
+            .transaction(|c| sources::upsert(c, "/x", "x", "explicit", false, false, 1))
+            .unwrap();
+        let mut cz = coalescer();
+
+        // A delete for a path that was never tracked (e.g. a removed directory)
+        // must not leave a phantom zero-revision files row behind.
+        let mut batch = vec![delete_item(sid, "some-dir")];
+        flush(&mut store, &mut batch, 9, &mut cz).unwrap();
+        assert!(
+            files::find_id(store.conn(), sid, "some-dir")
+                .unwrap()
+                .is_none(),
+            "no files row for a never-tracked deleted path"
+        );
+
+        // A tracked file still records its deletion normally.
+        let mut create = vec![named(sid, "real.txt", b"x")];
+        flush(&mut store, &mut create, 9, &mut cz).unwrap();
+        let mut del = vec![delete_item(sid, "real.txt")];
+        flush(&mut store, &mut del, 9, &mut cz).unwrap();
+        let fid = files::find_id(store.conn(), sid, "real.txt")
+            .unwrap()
+            .unwrap();
+        let revs = revisions::list_for_file(store.conn(), fid).unwrap();
+        assert_eq!(revs[0].event_kind, "delete");
     }
 
     #[test]
