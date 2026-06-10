@@ -139,7 +139,12 @@ pub(crate) fn initial_scan(routes: &[(i64, RepoFilter)], work_tx: &Sender<WorkIt
             .standard_filters(false)
             .hidden(false)
             .parents(false)
-            .filter_entry(|e| !discover::is_noise_dir_name(&e.file_name().to_string_lossy()))
+            // Prune noise *directories* only; a regular file named `build` or
+            // `dist` is a legitimate file (the live filter agrees).
+            .filter_entry(|e| {
+                !e.file_type().map(|t| t.is_dir()).unwrap_or(false)
+                    || !discover::is_noise_dir_name(&e.file_name().to_string_lossy())
+            })
             .build();
         for entry in walker.flatten() {
             if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {

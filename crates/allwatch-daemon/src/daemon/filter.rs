@@ -106,10 +106,23 @@ impl RepoFilter {
             Some(r) => r,
             None => return Decision::Reject(Reject::NotUnderRoot),
         };
+        let meta = std::fs::symlink_metadata(abs).ok();
         // 3. build/cache noise (node_modules, target, …) anywhere under the root.
         // Always skipped — even with respect_gitignore = false — so the live
-        // filter agrees with the startup scan's pruning.
-        if rel.split('/').any(discover::is_noise_dir_name) {
+        // filter agrees with the startup scan's pruning. Only *directory*
+        // components count: a regular file named `build` or `dist` is fine.
+        // (A directory with a noise name is itself rejected in step 6.)
+        let leaf_is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        let components: Vec<&str> = rel.split('/').collect();
+        let dir_components = if leaf_is_dir {
+            &components[..]
+        } else {
+            &components[..components.len().saturating_sub(1)]
+        };
+        if dir_components
+            .iter()
+            .any(|c| discover::is_noise_dir_name(c))
+        {
             return Decision::Reject(Reject::NoiseDir);
         }
         // 4. explicit track-override re-includes (win over gitignore).
@@ -119,7 +132,7 @@ impl RepoFilter {
             return Decision::Reject(Reject::Gitignored);
         }
         // 6. on-disk shape checks (only when the path currently exists).
-        if let Ok(meta) = std::fs::symlink_metadata(abs) {
+        if let Some(meta) = meta {
             let ft = meta.file_type();
             if ft.is_symlink() {
                 return Decision::Reject(Reject::Symlink);
@@ -286,6 +299,28 @@ mod tests {
             Decision::Reject(Reject::NoiseDir)
         );
         assert!(f.decide(&root.join("src/main.rs")).is_keep());
+    }
+
+    #[test]
+    fn a_regular_file_named_like_a_noise_dir_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = &dunce::canonicalize(tmp.path()).unwrap();
+        write(&root.join("build"), "#!/bin/sh\nmake\n"); // a file, not a dir
+        write(&root.join("sub/dist"), "also a file");
+        let f = filter(root, false, &[]);
+        assert!(f.decide(&root.join("build")).is_keep());
+        assert!(f.decide(&root.join("sub/dist")).is_keep());
+
+        // The same names as directories still reject (and their contents).
+        write(&root.join("target/debug/app"), "bin");
+        assert_eq!(
+            f.decide(&root.join("target")),
+            Decision::Reject(Reject::NoiseDir)
+        );
+        assert_eq!(
+            f.decide(&root.join("target/debug/app")),
+            Decision::Reject(Reject::NoiseDir)
+        );
     }
 
     #[test]
