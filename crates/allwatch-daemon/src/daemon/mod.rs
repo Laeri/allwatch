@@ -24,7 +24,15 @@ struct PidGuard {
 
 impl Drop for PidGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        // Only unlink our own pidfile: a racing daemon may have replaced it
+        // with its pid after taking over a file we left behind as stale.
+        let mine = std::process::id().to_string();
+        let is_ours = std::fs::read_to_string(&self.path)
+            .map(|s| s.trim() == mine)
+            .unwrap_or(false);
+        if is_ours {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -39,7 +47,19 @@ fn pid_is_alive(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn pid_is_alive(pid: u32) -> bool {
+    // `tasklist` echoes the pid in CSV when the process exists; otherwise it
+    // prints an INFO: message. If we cannot tell, assume alive so we don't
+    // stomp another instance.
+    std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+        .unwrap_or(true)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn pid_is_alive(_pid: u32) -> bool {
     true // best effort: assume alive so we don't stomp another instance
 }
@@ -83,8 +103,18 @@ fn acquire_pidfile() -> Result<PidGuard> {
         path.display(),
         existing.trim()
     );
-    let _ = std::fs::remove_file(&path);
-    write_pidfile(&path).context("recreating pidfile after removing a stale one")?;
+    // Remove only if the content is still the stale pid we inspected — another
+    // daemon racing this takeover may have already claimed the file. The
+    // `create_new` write below then fails cleanly for whichever daemon lost.
+    let unchanged = std::fs::read_to_string(&path)
+        .map(|s| s == existing)
+        .unwrap_or(false);
+    if unchanged {
+        let _ = std::fs::remove_file(&path);
+    }
+    write_pidfile(&path).context(
+        "recreating pidfile after removing a stale one (another daemon may have just started)",
+    )?;
     Ok(PidGuard { path })
 }
 
