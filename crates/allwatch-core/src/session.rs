@@ -287,6 +287,30 @@ impl Session {
         self.sources.get(self.sel_source)
     }
 
+    /// Select the active source that most specifically contains `path` (the
+    /// deepest ancestor match), so launching the browser inside a tracked folder
+    /// opens on that folder. No-op if no source contains `path`. Returns whether a
+    /// source was selected. Reloads the file/timeline lists if the selection moved.
+    pub fn focus_path(&mut self, path: &Path) -> bool {
+        let best = self
+            .sources
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| path.starts_with(&s.path))
+            .max_by_key(|(_, s)| s.path.len())
+            .map(|(i, _)| i);
+        match best {
+            Some(ix) => {
+                if ix != self.sel_source {
+                    self.sel_source = ix;
+                    self.reload_files();
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
     // --- project (cross-file) timeline ------------------------------------
 
     /// Switch between the per-file timeline and the project-wide change-set view.
@@ -730,9 +754,7 @@ impl Session {
             {
                 file_lines.push(DiffLine::meta("  (file too large — diff not shown)"));
             } else {
-                let ext = std::path::Path::new(p)
-                    .extension()
-                    .and_then(|e| e.to_str());
+                let ext = std::path::Path::new(p).extension().and_then(|e| e.to_str());
                 let ab = self.side_bytes(a_side);
                 let bb = self.side_bytes(b_side);
                 file_lines.extend(self.client.diff(&ab, &bb, ext, width).lines);
@@ -1308,6 +1330,38 @@ mod tests {
         sess.regenerate_diff();
         let text = sess.diff_doc.lines[0].text();
         assert!(text.contains("different sources"), "{text}");
+    }
+
+    #[test]
+    fn focus_path_selects_the_deepest_matching_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("h.db");
+        {
+            let mut store = Store::open(&db).unwrap();
+            store
+                .transaction(|c| {
+                    let outer =
+                        sources::upsert(c, "/tmp/repo", "outer", "explicit", true, true, 1)?;
+                    let inner =
+                        sources::upsert(c, "/tmp/repo/sub", "inner", "explicit", true, true, 1)?;
+                    files::upsert(c, outer, "a.txt", "/tmp/repo/a.txt", 1)?;
+                    files::upsert(c, inner, "b.txt", "/tmp/repo/sub/b.txt", 1)?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let client = Client::open_readonly(db, engine(), 1 << 20).unwrap();
+        let mut sess = Session::new(client).unwrap();
+        // A cwd under the nested source picks it over its ancestor (deepest match).
+        assert!(sess.focus_path(Path::new("/tmp/repo/sub/x/y")));
+        assert_eq!(sess.current_source().unwrap().label, "inner");
+        // A cwd only under the outer source picks the outer one.
+        assert!(sess.focus_path(Path::new("/tmp/repo/other")));
+        assert_eq!(sess.current_source().unwrap().label, "outer");
+        // A cwd outside every source is a no-op and leaves the selection put.
+        let before = sess.sel_source;
+        assert!(!sess.focus_path(Path::new("/elsewhere")));
+        assert_eq!(sess.sel_source, before);
     }
 
     #[test]

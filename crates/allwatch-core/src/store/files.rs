@@ -100,6 +100,50 @@ pub fn list_for_source(conn: &Connection, source_id: i64) -> Result<Vec<FileRow>
     Ok(rows)
 }
 
+/// A file's revision rollup for the `overview` command: how many revisions it
+/// has, when it last changed, and the latest revision's content hash (for the
+/// working-copy dirty check). `last_blob_hash` is `None` for a file whose newest
+/// revision is a deletion marker (or that has no revisions).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FileOverview {
+    pub id: i64,
+    pub rel_path: String,
+    pub abs_path: String,
+    pub deleted: bool,
+    pub revisions: i64,
+    pub last_change_at: Option<i64>,
+    #[serde(serialize_with = "crate::util::serde_hex::serialize_opt")]
+    pub last_blob_hash: Option<Vec<u8>>,
+}
+
+/// Per-file revision rollup for a source, most-recently-changed first.
+pub fn overview_for_source(conn: &Connection, source_id: i64) -> Result<Vec<FileOverview>> {
+    let mut stmt = conn.prepare(
+        "SELECT f.id, f.rel_path, f.abs_path, f.deleted,
+                COUNT(r.id), MAX(r.captured_at),
+                (SELECT blob_hash FROM revisions
+                 WHERE file_id = f.id ORDER BY captured_at DESC, id DESC LIMIT 1)
+         FROM files f LEFT JOIN revisions r ON r.file_id = f.id
+         WHERE f.source_id = ?1
+         GROUP BY f.id
+         ORDER BY MAX(r.captured_at) DESC, f.rel_path",
+    )?;
+    let rows = stmt
+        .query_map(params![source_id], |r| {
+            Ok(FileOverview {
+                id: r.get(0)?,
+                rel_path: r.get(1)?,
+                abs_path: r.get(2)?,
+                deleted: r.get::<_, i64>(3)? != 0,
+                revisions: r.get(4)?,
+                last_change_at: r.get(5)?,
+                last_blob_hash: r.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Look up a file row by its canonical absolute path (across all sources).
 /// Lets non-interactive commands accept a file path instead of a numeric id.
 pub fn find_by_abs_path(conn: &Connection, abs_path: &str) -> Result<Option<FileRow>> {
@@ -220,6 +264,52 @@ mod tests {
             })
             .unwrap();
         assert_eq!(moved, None);
+    }
+
+    #[test]
+    fn overview_for_source_rolls_up_and_orders_by_recency() {
+        use crate::store::revisions::{self, EventKind, NewRevision};
+        use crate::store::{blobs, sources};
+
+        let mut store = Store::open_in_memory().unwrap();
+        let sid = store
+            .transaction(|c| {
+                let sid = sources::upsert(c, "/tmp/repo", "repo", "explicit", true, true, 1)?;
+                let a = upsert(c, sid, "a.txt", "/tmp/repo/a.txt", 1)?;
+                let b = upsert(c, sid, "b.txt", "/tmp/repo/b.txt", 1)?;
+                let rev = |file_id, body: &[u8], at| {
+                    NewRevision::content(
+                        file_id,
+                        blobs::hash(body),
+                        blobs::compress(body, 9).unwrap(),
+                        body.len() as u64,
+                        9,
+                        at,
+                        Some(0o644),
+                        EventKind::Modify,
+                    )
+                };
+                // a.txt: two revisions, newest at t=30; b.txt: one at t=20.
+                revisions::insert(c, &rev(a, b"a1", 10))?;
+                revisions::insert(c, &rev(a, b"a2", 30))?;
+                revisions::insert(c, &rev(b, b"bbb", 20))?;
+                Ok(sid)
+            })
+            .unwrap();
+
+        let rows = overview_for_source(store.conn(), sid).unwrap();
+        assert_eq!(rows.len(), 2);
+        // Most-recently-changed first: a.txt (t=30) before b.txt (t=20).
+        assert_eq!(rows[0].rel_path, "a.txt");
+        assert_eq!(rows[0].revisions, 2);
+        assert_eq!(rows[0].last_change_at, Some(30));
+        assert_eq!(
+            rows[0].last_blob_hash.as_deref(),
+            Some(blobs::hash(b"a2").as_bytes().as_slice()),
+        );
+        assert_eq!(rows[1].rel_path, "b.txt");
+        assert_eq!(rows[1].revisions, 1);
+        assert_eq!(rows[1].last_change_at, Some(20));
     }
 
     #[test]

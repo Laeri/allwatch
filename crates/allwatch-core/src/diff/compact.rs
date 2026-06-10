@@ -95,7 +95,9 @@ mod tests {
     #[test]
     fn keeps_changed_lines_and_context_elides_the_rest() {
         // 10 context lines, one changed line in the middle.
-        let mut lines: Vec<DiffLine> = (0..5).map(|i| line(&format!("c{i}"), LineKind::Context)).collect();
+        let mut lines: Vec<DiffLine> = (0..5)
+            .map(|i| line(&format!("c{i}"), LineKind::Context))
+            .collect();
         lines.push(line("changed", LineKind::Added));
         lines.extend((5..10).map(|i| line(&format!("c{i}"), LineKind::Context)));
         let out = compact(&doc(lines), 2);
@@ -109,7 +111,10 @@ mod tests {
 
     #[test]
     fn no_changes_returns_doc_unchanged() {
-        let d = doc(vec![line("a", LineKind::Context), line("b", LineKind::Context)]);
+        let d = doc(vec![
+            line("a", LineKind::Context),
+            line("b", LineKind::Context),
+        ]);
         assert_eq!(compact(&d, 3), d);
     }
 

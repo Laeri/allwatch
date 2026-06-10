@@ -183,7 +183,10 @@ fn render_sources(f: &mut Frame, area: Rect, app: &App) {
     f.render_stateful_widget(
         list,
         area,
-        &mut list_state(app.session.sel_source_pos(), app.session.visible_sources.len()),
+        &mut list_state(
+            app.session.sel_source_pos(),
+            app.session.visible_sources.len(),
+        ),
     );
 }
 

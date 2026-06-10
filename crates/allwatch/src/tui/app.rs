@@ -78,7 +78,14 @@ impl App {
         date_format: String,
         show_help_bar: bool,
     ) -> Result<App> {
-        let session = Session::new(client)?;
+        let mut session = Session::new(client)?;
+        // Launching inside a tracked folder opens on that folder's source.
+        if let Ok(cwd) = std::env::current_dir() {
+            let cwd = dunce::canonicalize(&cwd).unwrap_or(cwd);
+            if session.focus_path(&cwd) {
+                session.regenerate_diff();
+            }
+        }
         let diff_text = diff_render::to_text(&session.diff_doc);
         Ok(App {
             session,
@@ -231,7 +238,10 @@ impl App {
                 self.diff_scroll = 0;
                 self.refresh_diff_text();
                 self.status = if self.session.diff_compact() {
-                    format!("compact diff · {} context lines", self.session.diff_context())
+                    format!(
+                        "compact diff · {} context lines",
+                        self.session.diff_context()
+                    )
                 } else {
                     "full diff".into()
                 };

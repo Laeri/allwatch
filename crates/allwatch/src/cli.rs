@@ -146,6 +146,19 @@ pub enum Commands {
     /// List watched sources (id, label, path).
     Sources,
 
+    /// Overview of tracked sources, plus a per-file status for the current folder.
+    ///
+    /// Summarizes every source (files, revisions, last change) and, unless
+    /// `--all` is given, breaks down the files of the source containing the
+    /// current directory (or the one named by `source`), git-status style.
+    Overview {
+        /// Source id, path, or label to break down (defaults to the current folder's source).
+        source: Option<String>,
+        /// Only show the per-source summary; skip the per-file breakdown.
+        #[arg(long)]
+        all: bool,
+    },
+
     /// List files in a source (given by source id, path, or label).
     Files {
         /// Source id, watched path, or label.

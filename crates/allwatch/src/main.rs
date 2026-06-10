@@ -65,6 +65,9 @@ fn main() -> Result<()> {
         Some(Commands::Labels { all }) => run_labels(&cfg_path, *all, json),
         Some(Commands::Revert { changeset, yes }) => run_revert(&cfg_path, *changeset, *yes, json),
         Some(Commands::Sources) => run_sources(&cfg_path, json),
+        Some(Commands::Overview { source, all }) => {
+            run_overview(&cfg_path, source.as_deref(), *all, json)
+        }
         Some(Commands::Files { source }) => run_files(&cfg_path, source, json),
         Some(Commands::Revisions { file }) => run_revisions(&cfg_path, file, json),
         Some(Commands::Diff {
@@ -607,6 +610,143 @@ fn run_sources(cfg_path: &Path, json: bool) -> Result<()> {
             println!("{:>4}  {:<24}  {:<4}  {}", s.id, s.label, git, s.path);
         }
     })
+}
+
+fn run_overview(cfg_path: &Path, source: Option<&str>, all: bool, json: bool) -> Result<()> {
+    use std::collections::HashMap;
+
+    let client = open_store_client(cfg_path)?;
+    let sources = client.sources()?;
+    let stats: HashMap<i64, _> = client
+        .source_stats()?
+        .into_iter()
+        .map(|s| (s.source_id, s))
+        .collect();
+
+    // Which source to break down per-file: an explicit arg, else the source
+    // containing the current directory (unless `--all` suppresses the breakdown).
+    let target = match source {
+        Some(arg) => Some(resolve_source(&client, arg)?),
+        None if !all => source_for_cwd(&sources),
+        None => None,
+    };
+    let target_id = target.as_ref().map(|s| s.id);
+
+    let now = util::now_unix();
+    let files = match &target {
+        Some(s) => client.file_overview(s.id)?,
+        None => Vec::new(),
+    };
+
+    if json {
+        let sources_json: Vec<_> = sources
+            .iter()
+            .map(|s| {
+                let st = stats.get(&s.id);
+                serde_json::json!({
+                    "id": s.id,
+                    "label": s.label,
+                    "path": s.path,
+                    "is_git_repo": s.is_git_repo,
+                    "current": Some(s.id) == target_id,
+                    "files": st.map(|x| x.files).unwrap_or(0),
+                    "revisions": st.map(|x| x.revisions).unwrap_or(0),
+                    "last_change_at": st.and_then(|x| x.last_change_at),
+                })
+            })
+            .collect();
+        let files_json: Vec<_> = files
+            .iter()
+            .map(|f| {
+                serde_json::json!({
+                    "id": f.id,
+                    "rel_path": f.rel_path,
+                    "status": file_status(f),
+                    "revisions": f.revisions,
+                    "last_change_at": f.last_change_at,
+                })
+            })
+            .collect();
+        let value = serde_json::json!({
+            "sources": sources_json,
+            "scope": target.as_ref().map(|s| serde_json::json!({ "id": s.id, "label": s.label })),
+            "files": files_json,
+        });
+        return output::emit(true, &value, || {});
+    }
+
+    if sources.is_empty() {
+        println!("no sources yet");
+        return Ok(());
+    }
+    println!("sources:");
+    for s in &sources {
+        let st = stats.get(&s.id);
+        let mark = if Some(s.id) == target_id { "*" } else { " " };
+        let last = match st.and_then(|x| x.last_change_at) {
+            Some(ts) => ago(now - ts),
+            None => "—".to_string(),
+        };
+        println!(
+            "{mark} {:>4}  {:<24}  {:>5} files  {:>6} revs  {}",
+            s.id,
+            s.label,
+            st.map(|x| x.files).unwrap_or(0),
+            st.map(|x| x.revisions).unwrap_or(0),
+            last,
+        );
+    }
+
+    if let Some(s) = &target {
+        println!();
+        println!("{} — {} file(s):", s.label, files.len());
+        if files.is_empty() {
+            println!("  no files tracked yet");
+        }
+        for f in &files {
+            let last = match f.last_change_at {
+                Some(ts) => ago(now - ts),
+                None => "—".to_string(),
+            };
+            println!(
+                "  {} {:<40} {:>4} revs  {}",
+                file_status(f),
+                f.rel_path,
+                f.revisions,
+                last,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The deepest active source whose path is an ancestor of the current directory.
+fn source_for_cwd(sources: &[SourceRow]) -> Option<SourceRow> {
+    let cwd = std::env::current_dir().ok()?;
+    let cwd = dunce::canonicalize(&cwd).unwrap_or(cwd);
+    sources
+        .iter()
+        .filter(|s| cwd.starts_with(&s.path))
+        .max_by_key(|s| s.path.len())
+        .cloned()
+}
+
+/// A one-character git-status-style marker for a tracked file's working copy:
+/// `D` deleted, `?` missing on disk, `M` differs from the latest revision,
+/// ` ` clean (matches the latest revision).
+fn file_status(f: &allwatch_core::store::files::FileOverview) -> &'static str {
+    let on_disk = std::fs::read(&f.abs_path).ok();
+    match (f.deleted, on_disk) {
+        (true, None) => "D",
+        (false, None) => "?",
+        (_, Some(bytes)) => {
+            let here = allwatch_core::store::blobs::hash(&bytes);
+            match &f.last_blob_hash {
+                Some(h) if h.as_slice() == here.as_bytes().as_slice() => " ",
+                _ => "M",
+            }
+        }
+    }
 }
 
 fn run_files(cfg_path: &Path, source: &str, json: bool) -> Result<()> {

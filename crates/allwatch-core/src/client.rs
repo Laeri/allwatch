@@ -92,6 +92,16 @@ impl Client {
         files::list_for_source(self.conn(), source_id)
     }
 
+    /// Per-source rollup counts (files, revisions, last change) for `overview`.
+    pub fn source_stats(&self) -> Result<Vec<sources::SourceStats>> {
+        sources::stats(self.conn())
+    }
+
+    /// Per-file revision rollup for a source, most-recently-changed first.
+    pub fn file_overview(&self, source_id: i64) -> Result<Vec<files::FileOverview>> {
+        files::overview_for_source(self.conn(), source_id)
+    }
+
     /// Look up a file by its canonical absolute path. Lets non-interactive
     /// commands address a file by path instead of a numeric id.
     pub fn file_by_path(&self, abs_path: &str) -> Result<Option<FileRow>> {
