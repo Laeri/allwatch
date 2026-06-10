@@ -171,15 +171,30 @@ enum ReadResult {
 }
 
 fn read_content(abs_path: &PathBuf, zstd_level: i32, max_file_size: u64) -> ReadResult {
+    use std::io::Read;
+
     let meta = std::fs::symlink_metadata(abs_path).ok();
     let is_regular_file = meta.as_ref().map(|m| m.is_file()).unwrap_or(false);
     if !is_regular_file {
         return ReadResult::Gone;
     }
-    let bytes = match std::fs::read(abs_path) {
-        Ok(b) => b,
-        Err(_) => return ReadResult::Gone,
-    };
+    // Reject oversized files before reading, and cap the read itself at one
+    // byte past the limit — a file growing between the stat and the read (a
+    // log or dump mid-write) must never balloon worker memory.
+    if meta.as_ref().map(|m| m.len()).unwrap_or(0) > max_file_size {
+        debug!("skipping {} (exceeds max_file_size)", abs_path.display());
+        return ReadResult::Drop;
+    }
+    let mut bytes = Vec::new();
+    let read_ok = std::fs::File::open(abs_path)
+        .and_then(|f| {
+            f.take(max_file_size.saturating_add(1))
+                .read_to_end(&mut bytes)
+        })
+        .is_ok();
+    if !read_ok {
+        return ReadResult::Gone;
+    }
     if bytes.len() as u64 > max_file_size {
         debug!(
             "skipping {} ({} bytes exceeds max_file_size)",
