@@ -18,14 +18,23 @@ use super::ingest::Ingested;
 /// edits is force-closed after this long so it doesn't grow without bound.
 const COALESCE_MAX: Duration = Duration::from_secs(60);
 
+/// Idle gap after which the shared scan change set is considered closed. The
+/// startup scan streams items continuously, so it stays well within this; a
+/// repo seeded by a later periodic rescan opens its own "discovery scan" set
+/// instead of joining the startup one.
+const INITIAL_GAP: Duration = Duration::from_secs(300);
+
 /// Groups consecutive flushes into one `auto` change set while activity stays
 /// within an idle gap, so a multi-file burst records as one logical change.
 struct Coalescer {
     id: Option<i64>,
     last: Option<Instant>,
     opened: Option<Instant>,
-    /// One shared change set for all startup-scan revisions.
+    /// One shared change set per scan burst (startup scan or a later rescan).
     initial_id: Option<i64>,
+    initial_last: Option<Instant>,
+    /// Whether a scan change set was ever opened (names later ones "discovery scan").
+    initial_ever: bool,
     gap: Duration,
     max: Duration,
 }
@@ -37,6 +46,8 @@ impl Coalescer {
             last: None,
             opened: None,
             initial_id: None,
+            initial_last: None,
+            initial_ever: false,
             gap,
             max: COALESCE_MAX,
         }
@@ -52,6 +63,14 @@ impl Coalescer {
             {
                 Some(id)
             }
+            _ => None,
+        }
+    }
+
+    /// The current scan change set if its burst is still ongoing.
+    fn fresh_initial(&self, now: Instant) -> Option<i64> {
+        match (self.initial_id, self.initial_last) {
+            (Some(id), Some(last)) if now.duration_since(last) <= INITIAL_GAP => Some(id),
             _ => None,
         }
     }
@@ -302,7 +321,12 @@ fn flush(
     } else {
         None
     };
-    let reuse_initial = coalescer.initial_id;
+    let reuse_initial = coalescer.fresh_initial(now_inst);
+    let initial_name = if coalescer.initial_ever {
+        "discovery scan"
+    } else {
+        "initial scan"
+    };
 
     let (written, live_id, initial_id) = store.transaction(move |c| {
         // Turn same-batch delete+create pairs into renames (preserves identity on
@@ -321,7 +345,7 @@ fn flush(
         let initial_cs = if has_initial {
             Some(match reuse_initial {
                 Some(id) => id,
-                None => change_sets::insert_system(c, "initial scan", "scan", now)?,
+                None => change_sets::insert_system(c, initial_name, "scan", now)?,
             })
         } else {
             None
@@ -458,8 +482,12 @@ fn flush(
         coalescer.id = live_id;
         coalescer.last = Some(now_inst);
     }
-    if has_initial && reuse_initial.is_none() {
-        coalescer.initial_id = initial_id;
+    if has_initial {
+        if reuse_initial.is_none() {
+            coalescer.initial_id = initial_id;
+            coalescer.initial_ever = true;
+        }
+        coalescer.initial_last = Some(now_inst);
     }
 
     if written > 0 {
@@ -687,6 +715,24 @@ mod tests {
             .unwrap();
         let revs = revisions::list_for_file(store.conn(), fid).unwrap();
         assert_eq!(revs[0].event_kind, "delete");
+    }
+
+    #[test]
+    fn a_late_scan_burst_opens_its_own_discovery_change_set() {
+        let t0 = Instant::now();
+        let mut cz = Coalescer::new(Duration::from_secs(3));
+        assert_eq!(cz.fresh_initial(t0), None);
+
+        cz.initial_id = Some(9);
+        cz.initial_last = Some(t0);
+        cz.initial_ever = true;
+        // Within the scan idle gap: the same set is reused.
+        assert_eq!(cz.fresh_initial(t0 + Duration::from_secs(200)), Some(9));
+        // A rescan seeding files much later opens a fresh set.
+        assert_eq!(
+            cz.fresh_initial(t0 + INITIAL_GAP + Duration::from_secs(1)),
+            None
+        );
     }
 
     #[test]
