@@ -736,19 +736,29 @@ fn source_for_cwd(sources: &[SourceRow]) -> Option<SourceRow> {
 
 /// A one-character git-status-style marker for a tracked file's working copy:
 /// `D` deleted, `?` missing on disk, `M` differs from the latest revision,
-/// ` ` clean (matches the latest revision).
+/// ` ` clean (matches the latest revision). A size mismatch settles `M`
+/// without reading the file; content is only hashed when the sizes agree.
 fn file_status(f: &allwatch_core::store::files::FileOverview) -> &'static str {
-    let on_disk = std::fs::read(&f.abs_path).ok();
-    match (f.deleted, on_disk) {
+    let meta = std::fs::metadata(&f.abs_path).ok().filter(|m| m.is_file());
+    match (f.deleted, meta) {
         (true, None) => "D",
         (false, None) => "?",
-        (_, Some(bytes)) => {
-            let here = allwatch_core::store::blobs::hash(&bytes);
-            match &f.last_blob_hash {
-                Some(h) if h.as_slice() == here.as_bytes().as_slice() => " ",
-                _ => "M",
+        (_, Some(meta)) => match (&f.last_blob_hash, f.last_size_orig) {
+            (Some(h), Some(size)) if meta.len() == size as u64 => {
+                match std::fs::read(&f.abs_path) {
+                    Ok(bytes)
+                        if allwatch_core::store::blobs::hash(&bytes)
+                            .as_bytes()
+                            .as_slice()
+                            == h.as_slice() =>
+                    {
+                        " "
+                    }
+                    _ => "M",
+                }
             }
-        }
+            _ => "M",
+        },
     }
 }
 

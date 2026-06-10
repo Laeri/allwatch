@@ -101,9 +101,10 @@ pub fn list_for_source(conn: &Connection, source_id: i64) -> Result<Vec<FileRow>
 }
 
 /// A file's revision rollup for the `overview` command: how many revisions it
-/// has, when it last changed, and the latest revision's content hash (for the
-/// working-copy dirty check). `last_blob_hash` is `None` for a file whose newest
-/// revision is a deletion marker (or that has no revisions).
+/// has, when it last changed, and the latest revision's content hash and size
+/// (for the working-copy dirty check — the size lets callers skip hashing when
+/// the on-disk length already differs). `last_blob_hash` is `None` for a file
+/// whose newest revision is a deletion marker (or that has no revisions).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FileOverview {
     pub id: i64,
@@ -114,6 +115,7 @@ pub struct FileOverview {
     pub last_change_at: Option<i64>,
     #[serde(serialize_with = "crate::util::serde_hex::serialize_opt")]
     pub last_blob_hash: Option<Vec<u8>>,
+    pub last_size_orig: Option<i64>,
 }
 
 /// Per-file revision rollup for a source, most-recently-changed first.
@@ -122,6 +124,8 @@ pub fn overview_for_source(conn: &Connection, source_id: i64) -> Result<Vec<File
         "SELECT f.id, f.rel_path, f.abs_path, f.deleted,
                 COUNT(r.id), MAX(r.captured_at),
                 (SELECT blob_hash FROM revisions
+                 WHERE file_id = f.id ORDER BY captured_at DESC, id DESC LIMIT 1),
+                (SELECT size_orig FROM revisions
                  WHERE file_id = f.id ORDER BY captured_at DESC, id DESC LIMIT 1)
          FROM files f LEFT JOIN revisions r ON r.file_id = f.id
          WHERE f.source_id = ?1
@@ -138,6 +142,7 @@ pub fn overview_for_source(conn: &Connection, source_id: i64) -> Result<Vec<File
                 revisions: r.get(4)?,
                 last_change_at: r.get(5)?,
                 last_blob_hash: r.get(6)?,
+                last_size_orig: r.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
