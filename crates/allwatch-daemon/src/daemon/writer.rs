@@ -89,10 +89,17 @@ pub fn run(
                 // Flush on a full batch OR once the oldest buffered event has
                 // waited a full interval — otherwise a steady trickle of events
                 // (each resetting recv_timeout) would defer commits until the
-                // batch fills, starving both the TUI's live view and GC.
+                // batch fills, starving the TUI's live view.
                 if batch.len() >= batch_max || last_flush.elapsed() >= flush_interval {
                     try_flush(&mut store, &mut batch, zstd_level, &mut coalescer);
                     last_flush = Instant::now();
+                }
+                // GC must run here too: sustained churn (a long build, a busy
+                // log writer) keeps resetting recv_timeout, and that is exactly
+                // when retention/size caps matter most.
+                if last_gc.elapsed() >= gc.interval {
+                    maybe_gc(&mut store, &gc);
+                    last_gc = Instant::now();
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
