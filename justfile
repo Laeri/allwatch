@@ -73,7 +73,7 @@ check:
 
 # --- Editor integration ---
 
-# Install allwatch tasks into Zed's global tasks.json (idempotent; needs jq)
+# Install allwatch tasks + a GUI keybinding into Zed's global config (idempotent; needs jq)
 zed-setup:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -97,6 +97,14 @@ zed-setup:
         "command": "allwatch",
         "args": ["status"],
         "reveal": "always"
+      },
+      {
+        "label": "allwatch: revisions (current file)",
+        "command": "allwatch",
+        "args": ["revisions", "$ZED_FILE"],
+        "use_new_terminal": true,
+        "reveal": "always",
+        "allow_concurrent_runs": false
       }
     ]'
     if ! command -v jq >/dev/null 2>&1; then
@@ -122,6 +130,36 @@ zed-setup:
       echo "$new_tasks" | jq '.' > "$tasks_file"
     fi
     echo "Installed allwatch tasks into ${tasks_file}"
+    # Bind a key to spawn the GUI task (Zed has no user-defined actions; bind task::Spawn instead).
+    keymap_file="${HOME}/.config/zed/keymap.json"
+    case "$(uname -s)" in
+      Darwin) key="cmd-shift-h" ;;
+      *)      key="ctrl-shift-h" ;;
+    esac
+    mkdir -p "$(dirname "$keymap_file")"
+    if [ -f "$keymap_file" ]; then
+      tmp="$(mktemp)"
+      if jq --arg key "$key" '
+          ( map(if has("bindings")
+                then .bindings |= with_entries(
+                       select(.value as $v
+                         | (($v|type)=="array" and ($v[0]?=="task::Spawn")
+                            and (($v[1].task_name? // "")|startswith("allwatch:"))) | not))
+                else . end)
+            | map(select((has("bindings") and (.bindings|length)==0) | not)) )
+          + [ { bindings: { ($key): ["task::Spawn", {task_name: "allwatch: history (GUI)"}] } } ]
+        ' "$keymap_file" > "$tmp" 2>/dev/null; then
+        mv "$tmp" "$keymap_file"
+        echo "Bound ${key} to 'allwatch: history (GUI)' in ${keymap_file}"
+      else
+        rm -f "$tmp"
+        echo "Could not parse ${keymap_file} (it may contain // comments). Add this binding manually:"
+        echo "{ \"bindings\": { \"$key\": [\"task::Spawn\", { \"task_name\": \"allwatch: history (GUI)\" }] } }"
+      fi
+    else
+      jq -n --arg key "$key" '[{bindings: {($key): ["task::Spawn", {task_name: "allwatch: history (GUI)"}]}}]' > "$keymap_file"
+      echo "Bound ${key} to 'allwatch: history (GUI)' in ${keymap_file}"
+    fi
     echo "In Zed: open the command palette and run 'task: spawn'."
 
 # --- Agent integration ---
