@@ -31,6 +31,8 @@ time = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
+assert_cmd = { workspace = true }
+predicates = { workspace = true }
 tempfile = { workspace = true }
 
 # --- Debian/Ubuntu packaging (cargo-deb) ---
